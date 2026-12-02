@@ -243,6 +243,21 @@ server — if server-side shuffle-first needs `?random`, use it, else
 client-side pre-shuffle); Play Next inserts ahead of the current next
 item; Add to Up Next appends without playback change; all four keep
 queue events refreshing the UI (unit 011 single-flight).
+**Amended by issue #103 (2026-12-01): the "without toggling global shuffle
+mode" clause is RETIRED.** The add-time `shuffle` param is the server's
+global shuffle-mode setter (official json-api docs + live-verified
+2026-11-20) and OwnTone has no transient per-add shuffle, so server-side
+shuffle *mode* is the mechanism. Shuffle acceptance now reads: **Shuffle
+plays the set via server-side shuffle mode — one
+`POST /api/queue/items/add` with the container uri +
+`clear=true&shuffle=true&playback=start`** (server expands the
+playlist/album/artist; no client-side `limit=-1` track fetch, no
+comma-joined track-uri list, no order baked into the queue). Documented
+consequence: after Shuffle the server's shuffle mode is **ON** (visible
+on the Now Playing toggle) until the user turns it off — and toggling it
+off then replays in playlist order. The ordered three (Play All / Play
+Next / Add to Up Next) keep **omitting** `shuffle` (docs: omitted ⇒ mode
+untouched).
 
 ### R-20 Server auto-discovery — P2
 Connection setup browses `_http._tcp`… **exact OwnTone service type to be

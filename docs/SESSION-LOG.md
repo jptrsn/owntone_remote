@@ -4242,3 +4242,67 @@ the release notes' device-gate paragraph (host Pixel 6 passes for #62/
 (UI-only deltas; dv-003/004 passes cover the runtime surface). No device
 was touched for this release; zero server calls beyond GETs; server at
 exit `pause` @178495, vol 46, outputs [ESP-CAAC64, Volumio Kitchen].
+
+## 2026-12-01 — issue #103: Shuffle is ONE container-uri add + every play lands on Now Playing only on success (builder, hardware-free; device pass pending host)
+
+**What/why** (spec: GitHub issue #103; contract: `.ai-dlc/issue-103/plan.md`):
+the R-19 "shuffle without toggling global mode" clause forced a
+client-side path (unbounded `limit=-1` track fetch → in-app shuffle → one
+giant comma-joined add) that trickled the queue in per item and baked an
+undoable-free random order. Live 2026-11-20 + official json-api docs
+(docs-mcp, re-verified this run — param table pasted in
+`.ai-dlc/issue-103/reports/103.md` § VERIFY-LIVE) agree: OwnTone's only
+server-side shuffle is the add-time `shuffle` param, which is the GLOBAL
+mode setter. Retired the clause (R-19 amended in `docs/REQUIREMENTS.md`,
+2026-12-01 note): Shuffle is now `POST
+/api/queue/items/add?uris=<container>&clear=true&shuffle=true&playback=start`
+— `QueueController.shufflePlay(containerUri)` riding `_action` verbatim
+(unit-011 single-flight + trailing refresh); `OwntoneApi.playUris` gained
+`{bool shuffle = false}` sending `shuffle=true` **only when true, never
+false** (docs: any other value deactivates the mode; an unconditional
+false would silently flip the user's mode off); `addUris` never gains it
+(its comment stays). Documented consequence: shuffle mode stays ON until
+the user toggles it off — and the queue now keeps playlist order, so the
+Now Playing toggle behaves like the web UI's. `playUrisShuffled` +
+`_shufflePlaySet` deleted. Artist-albums Shuffle semantics CHANGE
+(album-block → whole-discography track shuffle) — intentional, called out
+in the plan/PR. Prop 2: single shared helper `playAndShowNowPlaying`
+(`root_screen.dart`) — awaits the controller result, `showNowPlaying`
+**only on success** (`context.mounted` after the await), failure =
+snackbar (`queue.actionError ?? '<label> failed.'`) + stay on the list;
+wired for all 14 browse playback affordances + search's `play()` (its old
+unconditional pop was the failed-play bug); Play Next / Add to Up Next /
+`onOpen` deliberately do NOT navigate.
+
+**Evidence** (all hardware-free; zero adb/emulator/`flutter run`/server
+writes this run — docs-mcp for API facts):
+- `test/detail_overflow_test.dart`: old `QueueController.playUrisShuffled
+  (R-19)` group FLIPPED (deleted — `rg playUrisShuffled test/` = 0; the
+  superseded "no ?shuffle on add" contract no longer compiles), replaced
+  by `shufflePlay` tests: exactly ONE add, single container uri,
+  `clear=true&shuffle=true&playback=start`, zero `limit=-1` requests,
+  trailing `GET /api/queue`. Per-screen Shuffle taps (album/playlist/
+  artist) capture the correct container. Play All / Play Next / Add to Up
+  Next capture assertions kept + now pin `isNot(contains('shuffle'))`.
+  `OwntoneApi.playUris wire` group pins the exact request lines both ways.
+- NEW `test/browse_play_navigation_test.dart` (31 tests): 14 playback taps
+  → route stack collapses to root (success) + expected wire; same taps
+  with failing add → NO navigation + typed-error snackbar; Play Next /
+  Add to Up Next / `onOpen` → no navigation. `search_screen_test.dart`
+  gained the failed-play no-navigate test (fixture `failAdds`).
+- Gates on `2f5e4be` (verbatim tails in the report): analyze 0 issues ·
+  format 131/0-changed · **732/732** (`flutter test --exclude-tags live`)
+  · debug APK built. No `analysis_options.yaml` churn this run.
+
+**BLOCKED-PENDING-HOST-VERIFICATION:** plan § DEVICE D1–D5 (queue lands
+one-shot; `/api/player shuffle:true`; Now Playing on screen; shuffled
+order; toggle-off ordered replay) + the snapshot/restore preconditions —
+substitute proofs per row in `.ai-dlc/issue-103/reports/103.md`. Host
+runs the Pixel 6 pass (user-authorized this run); play-class safety:
+pause-verified + outputs deselected before every device step, originals
+[ESP-CAAC64, Volumio Kitchen] re-selected + `state==pause` at exit.
+
+**State at handoff:** branch `fix/issue-103-server-side-shuffle` pushed;
+tree clean; no AVDs created or touched; server untouched (zero calls);
+next: orchestrator gate re-verify → PR → agentic review → host device
+pass fills the BLOCKED rows → merge.

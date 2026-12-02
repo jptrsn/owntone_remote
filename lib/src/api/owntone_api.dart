@@ -287,14 +287,26 @@ class OwntoneApi {
   /// the clear→add→play ceremony. [uris] are the play targets
   /// (`library:track:…`, `library:album:…`, …) comma-joined server-side.
   /// [startPlayback] is the supervised path — it makes the server play.
+  ///
+  /// [shuffle] (issue #103, R-19 amended) sends `shuffle=true` — the
+  /// official docs' **global shuffle-mode setter** — as part of the same
+  /// add, so a container uri is expanded AND played shuffled in one
+  /// request. Sent ONLY when true and NEVER as `shuffle=false`: the docs
+  /// state any other value DEACTIVATES the mode, while an omitted parameter
+  /// leaves it untouched — an unconditional `false` would silently turn the
+  /// user's shuffle mode off on every ordered Play All / Play Next sibling.
+  /// [addUris] must likewise never gain this param (its own comment says
+  /// why).
   Future<List<QueueItem>> playUris(
     List<String> uris, {
     bool clear = false,
     bool startPlayback = false,
+    bool shuffle = false,
   }) async {
     final query = <String, dynamic>{'uris': uris.join(',')};
     if (clear) query['clear'] = 'true';
     if (startPlayback) query['playback'] = 'start';
+    if (shuffle) query['shuffle'] = 'true';
     final res = await _dio.post('/api/queue/items/add', queryParameters: query);
     final data = res.data as Map<String, dynamic>;
     final items = data['items'] as List<dynamic>? ?? const [];

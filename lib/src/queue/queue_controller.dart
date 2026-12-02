@@ -228,21 +228,32 @@ class QueueController extends ChangeNotifier {
     );
   }
 
-  /// R-19 (issue #41) — Shuffle: play [uris] in a CLIENT-side shuffled
-  /// order, replacing the queue (same replace-and-start contract as
-  /// [playUris], just shuffled first). **Must not mutate the server's
-  /// global shuffle mode**: the add-time `?shuffle` param is the global
-  /// mode setter (docs + live-verified 2026-11-20: `shuffle=false` on an
-  /// add flipped `/api/player`'s shuffle flag), so it is unusable here —
-  /// client-side pre-shuffle is the chosen path. **Supervised** (starts
-  /// audio — real speakers), reachable only from a user tap.
-  Future<bool> playUrisShuffled(List<String> uris) {
-    final shuffled = List<String>.of(uris)..shuffle();
-    return _action(
-      'Shuffle play',
-      (api) => api.playUris(shuffled, clear: true, startPlayback: true),
-    );
-  }
+  /// R-19 (issue #41, amended by issue #103 2026-12-01) — Shuffle: enqueue
+  /// the WHOLE set with ONE server-side call —
+  /// `POST /api/queue/items/add?uris=<container>&clear=true&shuffle=true&playback=start`
+  /// — the server expands the container (playlist/album/artist uri, official
+  /// json-api docs) and activates its shuffle mode in the same request. The
+  /// retired client-side path (`playUrisShuffled`: unbounded `limit=-1`
+  /// track fetch + in-app shuffle + one giant comma-joined add) trickled the
+  /// queue in per item and baked a random order into the queue the user
+  /// could not undo; with the server expanding, the queue keeps playlist
+  /// order and the Now Playing shuffle toggle behaves like the web UI's
+  /// (toggle off → ordered replay). Documented consequence of the amendment:
+  /// the add-time `shuffle` is the GLOBAL mode setter, so after Shuffle the
+  /// server's shuffle mode stays ON (visible on the Now Playing toggle)
+  /// until the user turns it off. Verbatim [_action] participation
+  /// (unit-011 single-flight + trailing refresh — no second refresh path).
+  /// **Supervised** (play-class — starts audio on real speakers), reachable
+  /// only from a user tap.
+  Future<bool> shufflePlay(String containerUri) => _action(
+    'Shuffle play',
+    (api) => api.playUris(
+      [containerUri],
+      clear: true,
+      startPlayback: true,
+      shuffle: true,
+    ),
+  );
 
   /// Tapping a queued row advances the queue IN PLACE (issue #21, R-11,
   /// OwnTone web-UI parity): the queue content is unchanged and the tapped

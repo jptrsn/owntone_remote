@@ -3,7 +3,6 @@ import 'dart:async';
 
 import 'package:provider/provider.dart';
 
-import '../api/owntone_api.dart';
 import '../connection/connection_controller.dart';
 import '../queue/queue_controller.dart';
 import '../rating/rating_controller.dart';
@@ -13,6 +12,7 @@ import 'app_drawer.dart';
 import 'browse_rows.dart';
 import 'browse_screen_scaffold.dart';
 import 'paged_browse_screen.dart';
+import 'root_screen.dart';
 import 'search_screen.dart';
 
 /// The row-tap rating commit (R-12, unit 006): `RatingStars` contract —
@@ -32,10 +32,13 @@ Future<String?> Function(int newRating) rateTrack(
 /// (`09-album-detail`, `18b-overflow-playlist`): **Play All · Shuffle ·
 /// Play Next · Add to Up Next** for the whole set the screen shows.
 ///
-/// The two playback-starting entries (Play All, Shuffle) keep [QueueController]'s
-/// replace-and-start contract — **supervised** actions, never triggered in
-/// tests against the real server or on device unattended. Play Next / Add
-/// to Up Next are the no-clear `playback=add` path.
+/// The two playback-starting entries (Play All, Shuffle) keep
+/// [QueueController]'s replace-and-start contract — **supervised**
+/// actions, never triggered in tests against the real server or on device
+/// unattended — and route through the shared `playAndShowNowPlaying`
+/// helper (issue #103: land on Now Playing, but only on success). Play
+/// Next / Add to Up Next are the no-clear `playback=add` path — no
+/// playback, no navigation.
 ///
 /// Empty-set rule (minimal, chosen for the issue): while the list has not
 /// loaded or is empty the WHOLE button is disabled — every entry would be
@@ -87,35 +90,6 @@ class SetPlaybackOverflow extends StatelessWidget {
       ],
     );
   }
-}
-
-/// R-19: the Shuffle entry's client-side pre-shuffle path. The full set is
-/// materialized as item URIs first (one unbounded `limit=-1` page —
-/// `limit=-1` verified live against this server 2026-11-20 on the
-/// album-tracks and playlist-tracks routes only; the artist-albums route
-/// rides OwnTone's generic paging and is NOT separately verified —
-/// PR #58 review), shuffled by
-/// [QueueController.playUrisShuffled], then replace-and-started. The
-/// add-time `?shuffle` param is NOT used: it is the server's GLOBAL
-/// shuffle-mode setter (live-verified 2026-11-20), and R-19 requires
-/// leaving that flag untouched. A load failure gets a snackbar — no
-/// silent no-op.
-Future<void> _shufflePlaySet(
-  BuildContext context,
-  Future<List<String>> Function(OwntoneApi api) loadUris,
-) async {
-  final api = context.read<ConnectionController>().api;
-  if (api == null) return;
-  final uris = await loadUris(api).catchError((e) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not load the tracks to shuffle.')),
-      );
-    }
-    return <String>[];
-  });
-  if (uris.isEmpty || !context.mounted) return;
-  await context.read<QueueController>().playUrisShuffled(uris);
 }
 
 /// R-10 (unit 005a): the library home — the browse menu (Search, Playlists,
@@ -203,8 +177,13 @@ class PlaylistsScreen extends StatelessWidget {
             builder: (_) => PlaylistTracksScreen(playlist: playlist),
           ),
         ),
-        onPlay: () =>
-            unawaited(context.read<QueueController>().playUris([playlist.uri])),
+        onPlay: () => unawaited(
+          playAndShowNowPlaying(
+            context,
+            label: 'Play',
+            action: (queue) => queue.playUris([playlist.uri]),
+          ),
+        ),
       ),
     );
   }
@@ -230,24 +209,31 @@ class PlaylistTracksScreen extends StatelessWidget {
         },
         keyOf: (track) => track.id.toString(),
       ),
-      // R-19 (issue #41): whole-set actions. Play All / Play Next / Add
-      // ride the CONTAINER uri (server expands it, order preserved);
-      // Shuffle expands to track URIs client-side (see _shufflePlaySet).
+      // R-19 (issue #41, amended by issue #103): whole-set actions. All
+      // four ride the CONTAINER uri in ONE add (server expands it); Play
+      // All / Play Next / Add to Up Next omit `shuffle` (docs: an omitted
+      // add-time shuffle param leaves the global mode untouched), Shuffle
+      // adds `shuffle=true` — the server expands AND activates its shuffle
+      // mode in the same request (no client-side limit=-1 fetch; the mode
+      // staying ON afterwards is the documented consequence of the #103
+      // amendment). The two playback-starting entries land on Now Playing
+      // via the shared playAndShowNowPlaying helper.
       appActions: (context, list) => [
         SetPlaybackOverflow(
           empty: !list.hasLoaded || list.total == 0,
           onPlayAll: () => unawaited(
-            context.read<QueueController>().playUris([playlist.uri]),
+            playAndShowNowPlaying(
+              context,
+              label: 'Play all',
+              action: (queue) => queue.playUris([playlist.uri]),
+            ),
           ),
           onShuffle: () => unawaited(
-            _shufflePlaySet(context, (api) async {
-              final all = await api.playlistTracks(
-                playlist.id,
-                offset: 0,
-                limit: -1,
-              );
-              return [for (final t in all.items) t.uri];
-            }),
+            playAndShowNowPlaying(
+              context,
+              label: 'Shuffle',
+              action: (queue) => queue.shufflePlay(playlist.uri),
+            ),
           ),
           onPlayNext: () => unawaited(
             context.read<QueueController>().addUris([
@@ -264,8 +250,13 @@ class PlaylistTracksScreen extends StatelessWidget {
         enabled: enabled,
         showArtist: true,
         onRate: rateTrack(context, track.id),
-        onPlay: () =>
-            unawaited(context.read<QueueController>().playUris([track.uri])),
+        onPlay: () => unawaited(
+          playAndShowNowPlaying(
+            context,
+            label: 'Play',
+            action: (queue) => queue.playUris([track.uri]),
+          ),
+        ),
       ),
     );
   }
@@ -304,9 +295,11 @@ class ArtistsScreen extends StatelessWidget {
           ),
         ),
         onPlay: () => unawaited(
-          context.read<QueueController>().playUris([
-            'library:artist:${artist.id}',
-          ]),
+          playAndShowNowPlaying(
+            context,
+            label: 'Play',
+            action: (queue) => queue.playUris(['library:artist:${artist.id}']),
+          ),
         ),
       ),
     );
@@ -333,29 +326,32 @@ class ArtistAlbumsScreen extends StatelessWidget {
         },
         keyOf: (album) => album.id,
       ),
-      // R-19 (issue #41): the whole-set uri is the artist container
-      // (`library:artist:…`, same as ArtistsScreen's row play). Shuffle
-      // here shuffles the ALBUM URIs — a block shuffle (album order),
-      // not a per-track shuffle across the discography: expanding every
-      // album's tracks would be an N+1 fetch for a judgement call the
-      // issue does not ask for (recorded as an assumption).
+      // R-19 (issue #41, amended by issue #103): the whole-set uri is the
+      // artist container (`library:artist:…`, same as ArtistsScreen's row
+      // play) for all four actions. Shuffle semantics CHANGE with #103:
+      // `library:artist:…&shuffle=true` shuffles EVERY track across the
+      // discography (server-side expansion + mode activation in one add) —
+      // the old album-URI *block* shuffle (album order, chosen only to dodge
+      // an N+1 fetch — the retired assumption this replaces) is gone.
+      // Intentional improvement, called out in the PR.
       appActions: (context, list) => [
         SetPlaybackOverflow(
           empty: !list.hasLoaded || list.total == 0,
           onPlayAll: () => unawaited(
-            context.read<QueueController>().playUris([
-              'library:artist:${artist.id}',
-            ]),
+            playAndShowNowPlaying(
+              context,
+              label: 'Play all',
+              action: (queue) =>
+                  queue.playUris(['library:artist:${artist.id}']),
+            ),
           ),
           onShuffle: () => unawaited(
-            _shufflePlaySet(context, (api) async {
-              final all = await api.artistAlbums(
-                artist.id,
-                offset: 0,
-                limit: -1,
-              );
-              return [for (final a in all.items) a.uri];
-            }),
+            playAndShowNowPlaying(
+              context,
+              label: 'Shuffle',
+              action: (queue) =>
+                  queue.shufflePlay('library:artist:${artist.id}'),
+            ),
           ),
           onPlayNext: () => unawaited(
             context.read<QueueController>().addUris([
@@ -377,8 +373,13 @@ class ArtistAlbumsScreen extends StatelessWidget {
             builder: (_) => AlbumTracksScreen(album: album),
           ),
         ),
-        onPlay: () =>
-            unawaited(context.read<QueueController>().playUris([album.uri])),
+        onPlay: () => unawaited(
+          playAndShowNowPlaying(
+            context,
+            label: 'Play',
+            action: (queue) => queue.playUris([album.uri]),
+          ),
+        ),
       ),
     );
   }
@@ -411,8 +412,13 @@ class AlbumsScreen extends StatelessWidget {
             builder: (_) => AlbumTracksScreen(album: album),
           ),
         ),
-        onPlay: () =>
-            unawaited(context.read<QueueController>().playUris([album.uri])),
+        onPlay: () => unawaited(
+          playAndShowNowPlaying(
+            context,
+            label: 'Play',
+            action: (queue) => queue.playUris([album.uri]),
+          ),
+        ),
       ),
     );
   }
@@ -455,8 +461,13 @@ class TracksScreen extends StatelessWidget {
         showArtist: true,
         showAlbum: true,
         onRate: rateTrack(context, track.id),
-        onPlay: () =>
-            unawaited(context.read<QueueController>().playUris([track.uri])),
+        onPlay: () => unawaited(
+          playAndShowNowPlaying(
+            context,
+            label: 'Play',
+            action: (queue) => queue.playUris([track.uri]),
+          ),
+        ),
       ),
     );
   }
@@ -482,19 +493,26 @@ class AlbumTracksScreen extends StatelessWidget {
         },
         keyOf: (track) => track.id.toString(),
       ),
-      // R-19 (issue #41): see PlaylistTracksScreen — same contract,
-      // container uri for the ordered actions, track uri expansion for
-      // the client-side shuffle.
+      // R-19 (issue #41, amended by issue #103): see PlaylistTracksScreen —
+      // same contract: one container-uri add for all four actions, the
+      // ordered three omitting `shuffle`, Shuffle adding `shuffle=true`
+      // (server expands + activates shuffle mode in the same request).
       appActions: (context, list) => [
         SetPlaybackOverflow(
           empty: !list.hasLoaded || list.total == 0,
-          onPlayAll: () =>
-              unawaited(context.read<QueueController>().playUris([album.uri])),
+          onPlayAll: () => unawaited(
+            playAndShowNowPlaying(
+              context,
+              label: 'Play all',
+              action: (queue) => queue.playUris([album.uri]),
+            ),
+          ),
           onShuffle: () => unawaited(
-            _shufflePlaySet(context, (api) async {
-              final all = await api.albumTracks(album.id, offset: 0, limit: -1);
-              return [for (final t in all.items) t.uri];
-            }),
+            playAndShowNowPlaying(
+              context,
+              label: 'Shuffle',
+              action: (queue) => queue.shufflePlay(album.uri),
+            ),
           ),
           onPlayNext: () => unawaited(
             context.read<QueueController>().addUris([album.uri], ahead: true),
@@ -507,8 +525,13 @@ class AlbumTracksScreen extends StatelessWidget {
         track: track,
         enabled: enabled,
         onRate: rateTrack(context, track.id),
-        onPlay: () =>
-            unawaited(context.read<QueueController>().playUris([track.uri])),
+        onPlay: () => unawaited(
+          playAndShowNowPlaying(
+            context,
+            label: 'Play',
+            action: (queue) => queue.playUris([track.uri]),
+          ),
+        ),
       ),
     );
   }
@@ -577,8 +600,13 @@ class GenreAlbumsScreen extends StatelessWidget {
             builder: (_) => AlbumTracksScreen(album: album),
           ),
         ),
-        onPlay: () =>
-            unawaited(context.read<QueueController>().playUris([album.uri])),
+        onPlay: () => unawaited(
+          playAndShowNowPlaying(
+            context,
+            label: 'Play',
+            action: (queue) => queue.playUris([album.uri]),
+          ),
+        ),
       ),
     );
   }
