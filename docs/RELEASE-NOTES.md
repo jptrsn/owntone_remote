@@ -1,4 +1,4 @@
-# Release notes — OwnTone Remote 0.3.0
+# Release notes — OwnTone Remote 0.3.1
 
 **Signing:** 0.1.0 was debug-signed; every release since **0.1.1** — including
 this one — uses the project's dedicated release key, so installs from 0.1.1
@@ -6,14 +6,40 @@ or newer update **in place**. Only a device still on 0.1.0 must uninstall
 once and reinstall (Android refuses a certificate change). Your server and
 settings are untouched either way.
 
-Release: built from tag `v0.3.0` by `release.sh` (gates green on this
-commit: analyze 0 issues · format 0 changed · 696/696 tests;
+Release: built from tag `v0.3.1` by `release.sh` (gates green on this
+commit: analyze 0 issues · format 0 changed · 733/733 tests;
 **signed with the dedicated release keystore** — `release.sh` refuses to
 publish debug-signed or foreign-signed APKs; a generated provenance
 header with the build commit and artifact sizes is published above these
 notes). Package `dev.educoder.owntone_remote`,
 minSdk 26, targetSdk 36. Verified against OwnTone **29.3**
 (JSON API `:3689`, websocket `:3688`).
+
+## Changes in 0.3.1 (since 0.3.0)
+
+One behavioural fix with its own build + review record (issue #103,
+PR #104 — two-round agentic review, device pass on the Pixel 6 with the
+queue lands in **one shot**, shuffle-mode flip, Now-Playing landing and
+ordered replay all observed; evidence in
+`.ai-dlc/issue-103/reports/103.md`):
+
+- **Playlist Shuffle now asks the server** — Shuffle on a playlist,
+  album or artist sends the **container** URI to the server in one call
+  (`POST /api/queue/items/add?uris=…&clear=true&shuffle=true&
+  playback=start`) instead of materialising every track in the app: the
+  queue fills in one shot rather than trickling in, and it keeps
+  server-managed order instead of baking in a permanent random order.
+  Two consequences by design: after Shuffle the server's **shuffle mode
+  is ON** (visible on the Now Playing toggle) until you turn it off —
+  toggling it off replays in playlist order; and Shuffle on an
+  **artist** now shuffles every track across the discography (it
+  previously shuffled whole-album blocks).
+- **Any action that starts playback lands on Now Playing** — tapping a
+  track row, Play All, or Shuffle from any browse screen (and search, as
+  before) now switches to the Now Playing view showing playback start;
+  on failure you stay on the list with an error instead of being dumped
+  onto an empty player. Play Next / Add to Up Next deliberately do not
+  navigate (they don't start playback).
 
 ## Changes in 0.3.0 (since 0.2.0)
 
@@ -66,8 +92,8 @@ device — a Pixel 6; full R-ID + reconnect passes by device-verification
 units 001–002, release-build pass by unit 003, real-hardware pass by
 unit 004, and per-feature device passes in the cited `remote-app`
 units — see `.ai-dlc/device-verification/units/` and
-`.ai-dlc/remote-app/units/`, plus the 0.1.1, 0.2.0 and 0.3.0 unit
-passes above).
+`.ai-dlc/remote-app/units/`, plus the 0.1.1, 0.2.0, 0.3.0 and 0.3.1
+unit passes above).
 The silent-drop row was proven on-device in unit 009 (debug build; the
 release build runs the identical dart:io `pingInterval` code path):
 
@@ -131,8 +157,10 @@ release build runs the identical dart:io `pingInterval` code path):
 - **Library** — Playlists, Artists, Albums, Genres, and **Songs** (all
   tracks); alphabetical **section headers** on Artists/Genres/Songs;
   playlist/album detail offers **Play All / Shuffle / Play Next / Add
-  to Up Next** (add-only paths never clear the queue); pagination
-  beyond page 1 without duplicates; explicit empty states
+  to Up Next** (add-only paths never clear the queue; Shuffle enqueues
+  server-side via the container uri — `R-19` amended by issue #103);
+  playback-initiating taps land on Now Playing; pagination beyond
+  page 1 without duplicates; explicit empty states
   (`R-10`, `R-15`, `R-19`, `R-25`).
 - **Queue** — list mirrors the server, exactly one "now playing"
   marker, **tap advances the queue in place** (no replacement), **long-
@@ -229,10 +257,16 @@ changes were observed on the Pixel 6 in host sessions on 2026-11-26/27
 (raw `dumpsys media_session` records, `click(...)` log lines, and
 server-side volume/item deltas on the cited PRs); the cold-boot
 self-heal and the volume toaster carry their own unit device records in
-`.ai-dlc/night-2026-11-27/`. The 0.3.0 release binary itself follows the
-same policy as the 0.1.1/0.2.0 notes — UI-only deltas verified on
-debug/unit builds, with the dv-003/004 release passes quoted here for
-the unchanged runtime surface.
+`.ai-dlc/night-2026-11-27/`. The **0.3.1 delta** (server-side shuffle
+enqueue + Now-Playing landing) was device-verified on the Pixel 6 in a
+host session on 2026-12-01 — one-shot queue fill (poll `1317→0→34`),
+server `shuffle:true` flip, route-stack collapse to Now Playing after
+Shuffle/Play All/row-play, ordered Play All exactly matching playlist
+order (all outputs deselected; snapshot/restore recorded in
+`.ai-dlc/issue-103/reports/103.md`). The 0.3.1 release binary itself
+follows the same policy as the 0.1.1/0.2.0/0.3.0 notes — UI-only deltas
+verified on debug/unit builds, with the dv-003/004 release passes quoted
+here for the unchanged runtime surface.
 
 `device-verification/003` passed on 2026-11-13: the release APK
 (`926a6be`) on a **disposable Android 36 AOSP emulator** (created and
