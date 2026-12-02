@@ -4306,3 +4306,47 @@ pause-verified + outputs deselected before every device step, originals
 tree clean; no AVDs created or touched; server untouched (zero calls);
 next: orchestrator gate re-verify → PR → agentic review → host device
 pass fills the BLOCKED rows → merge.
+
+## 2026-12-02 — v0.3.1 released (GitFlow release line, host session)
+
+**Did:** cut and published **v0.3.1+5** per AGENTS § Branching & CI
+(user-present explicit request):
+
+- Preflight: `origin/main` an ancestor of `develop` (v0.3.0 back-merge
+  present); keystore `android/owntone-release.keystore` matched the public
+  anchor (`4ec2d77…4b66e` == `tools/keystore/checksum.sha256`); real
+  release delta v0.3.0→develop = **issue #104 only** (PR #104, squash
+  `290cdf4`) + the v0.3.0 docs record — `git diff v0.3.0..develop` over
+  `lib/`+`test/` (the `main..develop` log over-reports because squash
+  merges re-SHA the same contents; compare trees, not logs).
+- `release/v0.3.1` from develop `290cdf4`; version trio **on the release
+  branch**: pubspec `0.3.1+5` (versionCode climb over the max ever tagged,
+  v0.3.0 `+4`), `kAppVersion` mirror (test-asserted), `docs/RELEASE-NOTES.md`
+  rewritten for 0.3.1 — gates line 733/733, the #104 change described with
+  its Pixel 6 device-pass citation, signing unchanged since 0.1.1 → **no
+  uninstall/reinstall warning** needed.
+- Local gates on `aa3498a`: analyze 0 · format 131/0-changed · 733/733 ·
+  debug APK. RC PR **#105 → main**: required `gates` passed on BOTH runs
+  (branch-push RC + PR) → squash-merged `7de7827`.
+- `./release.sh` from synced main (confirmation fed non-interactively,
+  user present): gates re-ran, three per-ABI release APKs built (arm64
+  19M / v7a 17M / x86_64 21M), **all cert-checked against the release
+  key**, SHA256SUMS generated, tag `v0.3.1` pushed, GitHub release
+  published with the generated provenance header:
+  https://github.com/jptrsn/owntone_remote/releases/tag/v0.3.1
+  (**Latest** marker confirmed). **Tag-push gates cross-check GREEN**
+  (`push 7de7827` success — the published artifact's toolchain claim
+  holds). Obtainium guidance unchanged (repo + ABI-filter toggle).
+- Post-release **back-merge `main` → develop as a TRUE MERGE** (PR #106,
+  merged `14b7ef1`, NOT squashed — the next release cut's preflight
+  depends on the ancestry; verified `merge-base --is-ancestor` OK and
+  develop's trio == main's). Precedent: PRs #101/#73.
+
+**Device/server posture:** no devices touched for this release; no server
+calls beyond GETs (at entry state `stop` — inaudible terminal state left
+by the #104 device pass's prescribed restore, `shuffle=true`, vol 23,
+outputs [ESP-CAAC64, Volumio Kitchen], queue 0). Release-binary policy:
+the #104 delta carried its own Pixel 6 host device pass + two-round
+agentic review before merge (report `.ai-dlc/issue-103/reports/103.md`);
+runtime surface unchanged since dv-003/004 passes — same policy as
+0.2.0/0.3.0.
