@@ -27,6 +27,10 @@ class SearchFixture {
 
   bool failSearch = false;
 
+  /// Script a 500 on the queue add (the #103 failed-play path — the
+  /// success-gated navigation must NOT pop on a failed action).
+  bool failAdds = false;
+
   final List<Map<String, dynamic>> tracks = [
     for (var i = 1; i <= 60; i++)
       {
@@ -177,6 +181,13 @@ class SearchFixture {
           'items': <Map<String, dynamic>>[],
         });
       case '/api/queue/items/add':
+        if (failAdds) {
+          throw DioException(
+            requestOptions: o,
+            type: DioExceptionType.badResponse,
+            response: Response(requestOptions: o, statusCode: 500),
+          );
+        }
         return jsonResponse(o, {
           'version': 2,
           'count': 0,
@@ -582,6 +593,45 @@ void main() {
         reason: 'issue #24: play must switch the active screen to Now Playing',
       );
       expect(find.byKey(const ValueKey('search-field')), findsNothing);
+    });
+
+    // Issue #103 prop 5: the search play() moved onto the shared
+    // success-gated helper — the old unconditional `showNowPlaying` popped
+    // even when the add failed. Failure now means: no navigation, results
+    // stay, typed error in a snackbar.
+    testWidgets('FAILED play does NOT switch — stays on the results with a '
+        'snackbar (#103 success-gating)', (tester) async {
+      await tester.runAsync(wireUp);
+      await pumpWithRoot(tester);
+      await typeQuery(tester, 'match');
+      await tester.runAsync(() async {
+        fx.failAdds = true;
+      });
+      await tester.tap(find.text('Song 1'));
+      await settle(tester);
+      // The add really fired (and failed)…
+      expect(
+        adapter.requests,
+        contains(
+          'POST /api/queue/items/add?uris=${Uri.encodeComponent('library:track:101')}'
+          '&clear=true&playback=start',
+        ),
+      );
+      // …but a failed action must not land the user on Now Playing…
+      expect(
+        find.text('NOW_PLAYING_STUB'),
+        findsNothing,
+        reason: '#103: navigation is success-gated',
+      );
+      // …the user stays on the results…
+      expect(find.byKey(const ValueKey('search-field')), findsOneWidget);
+      // …and the typed controller error surfaces (the helper's snackbar —
+      // search had no other actionError listener either).
+      expect(
+        find.textContaining('server answered HTTP 500'),
+        findsWidgets,
+        reason: 'a failed play must not be a silent no-op',
+      );
     });
 
     testWidgets('row tap (detail) does NOT switch — only the play path', (

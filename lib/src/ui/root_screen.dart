@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../connection/connection_controller.dart';
+import '../queue/queue_controller.dart';
 import '../settings/settings_store.dart';
 import 'now_playing_screen.dart';
 import 'settings_screen.dart';
@@ -18,6 +19,44 @@ import 'settings_screen.dart';
 /// top and the back gesture would walk the duplicate.
 void showNowPlaying(BuildContext context) =>
     Navigator.of(context).popUntil((route) => route.isFirst);
+
+/// The ONE playback-initiation path (issue #103, extending the R-13/#24
+/// contract from search to every browse affordance): fire a
+/// [QueueController] action, and land on Now Playing **only on success**.
+///
+/// The R-13/#24 invariant is "a list action that starts playback shows the
+/// user the player" — but the original search `play()` popped the route
+/// *unconditionally*, so a failed action dumped the user onto an empty Now
+/// Playing with no feedback. Gating the pop on the awaited `Future<bool>`
+/// makes failure a no-op navigation with the typed [QueueController] error
+/// in a snackbar (a browse screen has no `actionErrorSeq` listener —
+/// NowPlaying/Queue/Outputs own those — so this is where a browse failure
+/// becomes visible; the failure branch keeps the user on the list they
+/// played from). One code path for every affordance so screens cannot drift
+/// again; Play Next / Add to Up Next / `onOpen` must NOT use it (they do
+/// not initiate playback — no navigation is correct for them).
+///
+/// `context.mounted` is checked after the await (the user may navigate
+/// away mid-request; both the pop and the snackbar resolve ancestors).
+/// [label] only names the failure in the fallback snackbar when the
+/// controller carries no `actionError` (e.g. not connected — `_action`
+/// returns false before the typed-error path).
+Future<void> playAndShowNowPlaying(
+  BuildContext context, {
+  required String label,
+  required Future<bool> Function(QueueController) action,
+}) async {
+  final queue = context.read<QueueController>();
+  final ok = await action(queue);
+  if (!context.mounted) return;
+  if (ok) {
+    showNowPlaying(context);
+    return;
+  }
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(queue.actionError ?? '$label failed.')),
+  );
+}
 
 /// Land on a drawer destination without ever stacking a duplicate (R-21,
 /// issue #44). Same trap as [showNowPlaying]'s warning: every listen screen

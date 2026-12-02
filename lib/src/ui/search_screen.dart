@@ -7,7 +7,6 @@ import '../api/owntone_api.dart';
 import '../connection/connection_controller.dart';
 import '../library/library_models.dart';
 import '../library/paged_list.dart';
-import '../queue/queue_controller.dart';
 import 'browse_rows.dart';
 import 'browse_screen_scaffold.dart';
 import 'browse_screens.dart';
@@ -318,15 +317,23 @@ class _Body extends StatelessWidget {
       }
     }
 
-    final queue = context.read<QueueController>();
-    // R-13 (issue #24): a search tap that *initiates playback* also switches
-    // the active screen to Now Playing (`showNowPlaying` — pop back to the
-    // root route the app shows when connected). Collection-row taps that only
-    // open a detail screen (onOpen) deliberately stay put; the play button is
-    // the playback path. Same helper for every group so none drifts.
+    // R-13 (issue #24, amended by issue #103): a search tap that *initiates
+    // playback* also switches the active screen to Now Playing — via the ONE
+    // shared helper (root_screen.dart) every browse play affordance uses, so
+    // the paths cannot drift. The #103 amendment: the pop is now
+    // success-gated — the old unconditional `showNowPlaying` here landed the
+    // user on Now Playing even when the add failed; failure now means a
+    // snackbar and the user stays on the results. Collection-row taps that
+    // only open a detail screen (onOpen) deliberately stay put; the play
+    // button is the playback path.
     void play(List<String> uris) {
-      unawaited(queue.playUris(uris));
-      showNowPlaying(context);
+      unawaited(
+        playAndShowNowPlaying(
+          context,
+          label: 'Play',
+          action: (queue) => queue.playUris(uris),
+        ),
+      );
     }
 
     add<Track>(
