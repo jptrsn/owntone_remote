@@ -22,15 +22,20 @@ import 'fakes/fake_ws_channel.dart';
 ///
 /// Every request is asserted against the [ScriptedAdapter]'s captured
 /// request lines (the fake API): Play Next / Add to Up Next must be the
-/// NO-clear `playback=add` add; Play All / Shuffle the `clear=true` +
+/// NO-clear `playback=add` add; Play All the `clear=true` +
 /// `playback=start` replace-and-start (against the fake — these are the
-/// supervised paths, never tapped against the real server); Shuffle must
-/// leave the server's global shuffle flag untouched (no `?shuffle` on the
-/// add, no `PUT /api/player/shuffle`).
+/// supervised paths, never tapped against the real server); Shuffle (R-19
+/// as amended by issue #103) ONE add of the SINGLE container uri with
+/// `clear=true&shuffle=true&playback=start` — no `limit=-1` tracks fetch,
+/// no comma-joined track-uri list; and the ordered three (Play All / Play
+/// Next / Add to Up Next) must send NO `shuffle` param at all (docs: an
+/// omitted add-time shuffle param leaves the global mode untouched — an
+/// explicit `shuffle=false` would deactivate it).
 ///
 /// Wire facts pinned here were live-verified on the 29.3 server
 /// 2026-11-20: `playback=add` is accepted and never starts audio; the
-/// add-time `shuffle` param is the GLOBAL shuffle-mode setter; an
+/// add-time `shuffle` param is the GLOBAL shuffle-mode setter (which is
+/// exactly why only Shuffle sends it, and only as `true`); an
 /// omitted/out-of-range `position` inserts at a random slot while server
 /// shuffle is on (so the tail add pins `position` = queue length).
 void main() {
@@ -280,34 +285,96 @@ void main() {
     );
   });
 
-  group('QueueController.playUrisShuffled (R-19)', () {
+  // R-19 as AMENDED by issue #103 (2026-12-01): the flipped contract. The
+  // superseded assertions here (client-side permutation, "no ?shuffle on
+  // add") encoded the pre-#103 design and were flipped deliberately — a
+  // green suite with or without them is not truth (issue acceptance).
+  group('QueueController.shufflePlay (R-19, amended by #103)', () {
     test(
-      'clear+start replace, uris a permutation of the input, global '
-      'shuffle flag untouched (no ?shuffle on add, no player/shuffle PUT)',
+      'ONE container-uri add with clear=true&shuffle=true&playback=start '
+      '— server-side expansion, no limit=-1 fetch, no comma-joined list',
       () async {
-        final uris = [for (var i = 1; i <= 8; i++) 'library:track:$i'];
-        final ok = await queue.playUrisShuffled(uris);
+        adapter.requests.clear();
+        final ok = await queue.shufflePlay('library:playlist:10');
         expect(ok, isTrue);
         final add = addRequests().single;
+        expect(add, contains('uris=library%3Aplaylist%3A10'));
         expect(add, contains('clear=true'));
+        expect(add, contains('shuffle=true'));
         expect(add, contains('playback=start'));
-        expect(
-          add,
-          isNot(contains('shuffle')),
-          reason:
-              'R-19: the add-time '
-              '?shuffle param is the server GLOBAL shuffle setter (live-verified '
-              '2026-11-20) — using it would mutate the flag',
-        );
-        expect(
-          adapter.requests.where((r) => r.contains('/api/player/shuffle')),
-          isEmpty,
-          reason: 'shuffle-play must never touch the global shuffle mode',
-        );
+        // One POST only — the retired client-side path fetched the whole
+        // track list first and sent every track uri in the query string.
+        expect(addRequests(), hasLength(1));
         final sent = Uri.splitQueryString(add.split('?').last)['uris']!;
-        expect(sent.split(','), unorderedEquals(uris));
+        expect(sent, 'library:playlist:10');
+        expect(sent.split(','), hasLength(1));
+        expect(
+          adapter.requests.where((r) => r.contains('limit=-1')),
+          isEmpty,
+          reason:
+              'the server expands the container — the app must never '
+              'fetch the set with an unbounded page',
+        );
+        // Unit-011: rides _action, so the trailing post-commit re-read.
+        expect(
+          adapter.requests.last,
+          'GET /api/queue',
+          reason: 'shufflePlay rides the single-flight _action refresh',
+        );
       },
     );
+
+    test('failed shuffle rolls back, surfaces the typed error (fake — '
+        'supervised path)', () async {
+      fx.failAdds = true;
+      final before = queue.queue;
+      final ok = await queue.shufflePlay('library:playlist:10');
+      expect(ok, isFalse);
+      expect(queue.actionError, contains('Shuffle play failed'));
+      expect(queue.queue, same(before));
+    });
+  });
+
+  group('OwntoneApi.playUris wire (R-19, amended by #103)', () {
+    late OwntoneApiHolder holder;
+
+    setUp(() => holder = OwntoneApiHolder(base, adapter));
+
+    test('shuffle=true rides the same add; the ordered add NEVER sends '
+        'the param (docs: any other value DEACTIVATES the mode, omitted '
+        'leaves it untouched)', () async {
+      adapter.requests.clear();
+      await holder.api.playUris(
+        ['library:playlist:10'],
+        clear: true,
+        startPlayback: true,
+        shuffle: true,
+      );
+      expect(
+        adapter.requests.single,
+        'POST /api/queue/items/add'
+        '?uris=library%3Aplaylist%3A10&clear=true&playback=start'
+        '&shuffle=true',
+      );
+      adapter.requests.clear();
+      await holder.api.playUris(
+        ['library:album:7'],
+        clear: true,
+        startPlayback: true,
+      );
+      expect(
+        adapter.requests.single,
+        'POST /api/queue/items/add'
+        '?uris=library%3Aalbum%3A7&clear=true&playback=start',
+      );
+      expect(
+        adapter.requests.single,
+        isNot(contains('shuffle')),
+        reason:
+            'shuffle=false must never be sent — it would flip the '
+            'server-wide shuffle mode off on every ordered play',
+      );
+    });
   });
 
   // --------------------------------------------------------------- widget
@@ -414,6 +481,7 @@ void main() {
       expect(add, contains('playback=add'));
       expect(add, isNot(contains('clear')));
       expect(add, isNot(contains('playback=start')));
+      expect(add, isNot(contains('shuffle')));
     });
 
     testWidgets('Add to Up Next → no clear, playback=add, position at the '
@@ -432,8 +500,9 @@ void main() {
       expect(add, isNot(contains('playback=start')));
     });
 
-    testWidgets('Play All → clear=true + playback=start (replace-and-start; '
-        'fake API only — supervised path)', (tester) async {
+    testWidgets('Play All → clear=true + playback=start, NO shuffle param '
+        '(replace-and-start, mode untouched; fake API only — supervised '
+        'path)', (tester) async {
       await pumpScreen(
         tester,
         AlbumTracksScreen(album: album('alA', 'Absolution')),
@@ -445,12 +514,17 @@ void main() {
       expect(add, contains('clear=true'));
       expect(add, contains('playback=start'));
       expect(add, isNot(contains('position')));
+      // #103 prop 2: the ordered three keep omitting shuffle (docs:
+      // omitted ⇒ mode untouched; an explicit false would deactivate it).
+      expect(add, isNot(contains('shuffle')));
     });
 
-    testWidgets('Shuffle → expands the set to track uris, clear+start, '
-        'global shuffle untouched (fake API only — supervised path)', (
-      tester,
-    ) async {
+    // R-19 as amended by #103: Shuffle is ONE container-uri add — the
+    // flipped contract (the superseded "expands to track uris, no
+    // ?shuffle" version asserted the retired client-side path).
+    testWidgets('album Shuffle → ONE add, single album container uri, '
+        'clear=true&shuffle=true&playback=start, no limit=-1 fetch '
+        '(fake API only — supervised path)', (tester) async {
       await pumpScreen(
         tester,
         AlbumTracksScreen(album: album('alA', 'Absolution')),
@@ -458,33 +532,57 @@ void main() {
       await settle(tester);
       await openOverflow(tester);
       await tapEntry(tester, 'Shuffle');
-      // The set was expanded via one unbounded page…
-      expect(
-        adapter.requests.where(
-          (r) =>
-              r.contains('/api/library/albums/alA/tracks?') &&
-              r.contains('limit=-1'),
-        ),
-        hasLength(1),
-      );
-      // …then replace-and-started.
       final add = addRequests().single;
+      expect(add, contains('uris=library%3Aalbum%3AalA'));
       expect(add, contains('clear=true'));
+      expect(add, contains('shuffle=true'));
       expect(add, contains('playback=start'));
-      expect(add, isNot(contains('shuffle')));
       expect(
-        adapter.requests.where((r) => r.contains('/api/player/shuffle')),
+        adapter.requests.where((r) => r.contains('limit=-1')),
         isEmpty,
+        reason: 'the server expands the container — no client-side fetch',
       );
       final sent = Uri.splitQueryString(add.split('?').last)['uris']!;
-      expect(
-        sent.split(','),
-        unorderedEquals([
-          'library:track:2428',
-          'library:track:2426',
-          'library:track:2427',
-        ]),
+      expect(sent, 'library:album:alA');
+    });
+
+    testWidgets('playlist Shuffle → ONE add, the playlist container uri '
+        '(no per-track list, no limit=-1 page)', (tester) async {
+      await pumpScreen(
+        tester,
+        PlaylistTracksScreen(playlist: playlist('10', 'All Music')),
       );
+      await settle(tester);
+      await openOverflow(tester);
+      await tapEntry(tester, 'Shuffle');
+      final add = addRequests().single;
+      expect(add, contains('uris=library%3Aplaylist%3A10'));
+      expect(add, contains('clear=true'));
+      expect(add, contains('shuffle=true'));
+      expect(add, contains('playback=start'));
+      expect(adapter.requests.where((r) => r.contains('limit=-1')), isEmpty);
+      final sent = Uri.splitQueryString(add.split('?').last)['uris']!;
+      expect(sent, 'library:playlist:10');
+    });
+
+    testWidgets('artist-albums Shuffle → ONE add, the artist container uri '
+        '(#103: whole-discography track shuffle replaces the album-block '
+        'shuffle — intentional)', (tester) async {
+      await pumpScreen(
+        tester,
+        ArtistAlbumsScreen(artist: artist('a1', 'Artist 1')),
+      );
+      await settle(tester);
+      await openOverflow(tester);
+      await tapEntry(tester, 'Shuffle');
+      final add = addRequests().single;
+      expect(add, contains('uris=library%3Aartist%3Aa1'));
+      expect(add, contains('clear=true'));
+      expect(add, contains('shuffle=true'));
+      expect(add, contains('playback=start'));
+      expect(adapter.requests.where((r) => r.contains('limit=-1')), isEmpty);
+      final sent = Uri.splitQueryString(add.split('?').last)['uris']!;
+      expect(sent, 'library:artist:a1');
     });
 
     testWidgets('playlist Play Next uses the container uri at position=0', (
