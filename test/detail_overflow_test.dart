@@ -324,6 +324,25 @@ void main() {
       },
     );
 
+    // #103 review round 1 (F3): the pre-flip shuffle test carried an
+    // isNot(contains('/api/player/shuffle')) guard the flip dropped.
+    // Restore it at controller level: add-time shuffle=true IS the mode
+    // activation (docs) — a shufflePlay that ALSO PUTs the mode endpoint
+    // is a second, racy setter of the global flag and must not pass.
+    test('activates the mode via the add param ONLY — never a separate '
+        'PUT /api/player/shuffle', () async {
+      adapter.requests.clear();
+      await queue.shufflePlay('library:playlist:10');
+      expect(
+        adapter.requests.where((r) => r.contains('/api/player/shuffle')),
+        isEmpty,
+        reason:
+            'the add carries shuffle=true (the group above pins it); a '
+            'player/shuffle PUT alongside the add would double-set the '
+            'global mode outside the single request',
+      );
+    });
+
     test('failed shuffle rolls back, surfaces the typed error (fake — '
         'supervised path)', () async {
       fx.failAdds = true;
@@ -498,6 +517,10 @@ void main() {
       expect(add, contains('position=3'));
       expect(add, isNot(contains('clear')));
       expect(add, isNot(contains('playback=start')));
+      // #103 review round 1: the ordered trio is pinned on ALL THREE taps,
+      // not just Play All / Play Next (an accidental shuffle=false here
+      // would flip the user's global mode off on every tail add).
+      expect(add, isNot(contains('shuffle')));
     });
 
     testWidgets('Play All → clear=true + playback=start, NO shuffle param '
@@ -616,6 +639,8 @@ void main() {
       expect(add, contains('uris=library%3Aartist%3Aa1'));
       expect(add, contains('playback=add'));
       expect(add, isNot(contains('clear')));
+      // #103 review round 1: shuffle-omission guard on every ordered tap.
+      expect(add, isNot(contains('shuffle')));
     });
   });
 }

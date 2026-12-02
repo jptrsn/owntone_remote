@@ -519,6 +519,10 @@ void main() {
       await openOverflow(tester);
       await tapEntry(tester, 'Add to Up Next');
       expect(addRequests().single, contains('playback=add'));
+      // #103 review round 1: the ordered trio's shuffle-omission guard
+      // covers all three actions (an add-time shuffle=false would
+      // deactivate the global mode).
+      expect(addRequests().single, isNot(contains('shuffle')));
       expect(
         find.text(_stub),
         findsNothing,
