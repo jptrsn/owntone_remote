@@ -8,7 +8,7 @@
 library;
 
 const String kAppName = 'OwnTone Remote';
-const String kAppVersion = '0.3.1+5';
+const String kAppVersion = '0.3.2+6';
 
 /// SPDX id of the project license (LICENSE at the repo root). Rendered on
 /// the About screen; keep in sync with the LICENSE file.

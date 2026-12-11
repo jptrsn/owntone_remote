@@ -1,4 +1,4 @@
-# Release notes — OwnTone Remote 0.3.1
+# Release notes — OwnTone Remote 0.3.2
 
 **Signing:** 0.1.0 was debug-signed; every release since **0.1.1** — including
 this one — uses the project's dedicated release key, so installs from 0.1.1
@@ -6,14 +6,42 @@ or newer update **in place**. Only a device still on 0.1.0 must uninstall
 once and reinstall (Android refuses a certificate change). Your server and
 settings are untouched either way.
 
-Release: built from tag `v0.3.1` by `release.sh` (gates green on this
-commit: analyze 0 issues · format 0 changed · 733/733 tests;
+Release: built from tag `v0.3.2` by `release.sh` (gates green on this
+commit: analyze 0 issues · format 0 changed · 737/737 tests;
 **signed with the dedicated release keystore** — `release.sh` refuses to
 publish debug-signed or foreign-signed APKs; a generated provenance
 header with the build commit and artifact sizes is published above these
 notes). Package `dev.educoder.owntone_remote`,
 minSdk 26, targetSdk 36. Verified against OwnTone **29.3**
 (JSON API `:3689`, websocket `:3688`).
+
+## Changes in 0.3.2 (since 0.3.1)
+
+Two behavioural fixes, each with its own build + review record and a
+Pixel 6 device pass (cited PRs; evidence in the PRs and
+`docs/SESSION-LOG.md`):
+
+- **The now-playing card is honest** (issue #108, PR #109) — reported:
+  pause/resume from the media notification, lock screen, or shade did
+  not reach the server while the app was open. The card now follows the
+  reporter's rule — *"we can't leave a card that has controls in the UI
+  when those controls don't do anything"*: the moment the app loses its
+  connection to the server the notification is cleared from the tray (a
+  card whose controls cannot be honoured is never left behind), and on
+  reconnect the card is restored within one backoff tick (measured
+  ≤ 30 s + connect time) with the real playback state. The platform's
+  Android 14+ behaviour — revoking the paused card ~10 min into any
+  pause (Spotify, AntennaPod and Pocket Casts lose it too; "working as
+  intended" per androidx/media) — is unchanged and stays documented
+  platform behaviour.
+- **Outputs screen: enabling stops asking; unselected rows stop showing
+  volume** (issue #112, PR #113) — ticking an output applies
+  immediately in any player state: the "Server is playing" confirmation
+  is gone (the PIN dialog for password-protected outputs stays — it is
+  authentication, not a guard). An unselected output renders no volume
+  slider or numeric label; the row gains them the moment it is selected
+  and they follow live websocket changes. Deselecting the only selected
+  output still warns and (on confirm) stops playback — unchanged.
 
 ## Changes in 0.3.1 (since 0.3.0)
 
@@ -136,8 +164,10 @@ release build runs the identical dart:io `pingInterval` code path):
   updates from websocket events; survives backgrounding; present while
   **paused** too — the media session stays active with no local audio and
   no audio focus, so genuine head-unit and notification transport keys
-  forward to the server even between tracks (`R-07`; wake also survives a
-  slow server at launch).
+  forward to the server even between tracks; **cleared from the tray
+  while the server is disconnected** (a card whose controls cannot be
+  honoured is never left behind) and restored on reconnect (`R-07`; wake
+  also survives a slow server at launch; honest card per issue #108).
 - **Modes** — shuffle, repeat (off/all/single), consume; changes mirror
   the server within ~2 s both directions (`R-05`).
 - **Volume** — in-app server-volume slider (server-verified) plus the
@@ -151,9 +181,12 @@ release build runs the identical dart:io `pingInterval` code path):
   not own) (`R-06`/D20, `R-14`).
 - **Outputs** — speaker list matches the server; multi-deselect is
   silent, deselecting the **only** selected output warns and on confirm
-  stops playback (if playing); unselected outputs render their volume
-  slider disabled-but-visible, following live websocket changes;
-  selection toggles use one full-set `PUT /api/outputs/set` (`R-09`).
+  stops playback (if playing); enabling is **unguarded** — the row
+  applies immediately in any player state (PIN for protected outputs);
+  an unselected output renders **no volume controls** and the row's
+  slider + label appear on selection, following live websocket changes;
+  selection toggles use one full-set `PUT /api/outputs/set` (`R-09`,
+  amended by issue #112).
 - **Library** — Playlists, Artists, Albums, Genres, and **Songs** (all
   tracks); alphabetical **section headers** on Artists/Genres/Songs;
   playlist/album detail offers **Play All / Shuffle / Play Next / Add
@@ -267,6 +300,19 @@ order (all outputs deselected; snapshot/restore recorded in
 follows the same policy as the 0.1.1/0.2.0/0.3.0 notes — UI-only deltas
 verified on debug/unit builds, with the dv-003/004 release passes quoted
 here for the unchanged runtime surface.
+
+The **0.3.2 delta** (honest card + outputs UX) was device-verified on
+the Pixel 6 in host sessions on 2026-12-10/11: the honest card's
+disconnect-clear + reconnect-restore observed with record-count and
+logcat evidence (server `pause`, all outputs deselected throughout — no
+playback triggered; PR #109); the outputs UX observed for the
+hidden-volume shape and the immediate unguarded toggle (server verified
+paused, snapshot/restore recorded; PR #113), with the "no dialog while
+playing" and row-semantics rows WITHHELD on device (observing either
+requires starting playback / the Pixel 6 a11y bridge is dead) and named
+substitute test proofs in the cited PR. Both deltas carry their own
+device records; the runtime surface outside them is unchanged since
+dv-003/004.
 
 `device-verification/003` passed on 2026-11-13: the release APK
 (`926a6be`) on a **disposable Android 36 AOSP emulator** (created and
