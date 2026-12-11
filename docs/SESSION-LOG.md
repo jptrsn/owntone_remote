@@ -4546,3 +4546,57 @@ restored after; session screenshots dev-04/05/06 in the host temp dir):**
   assertion, because the row container node's label is the explicit label
   **plus the merged child texts** (verified by dumping the semantics
   tree), so anchored `$` regexes cannot match it.
+
+## 2026-12-11 — v0.3.2 released (GitFlow release line, host session)
+
+**Did:** cut and published **v0.3.2+6** per AGENTS § Branching & CI
+(user-present explicit request):
+
+- Preflight: `origin/main` an ancestor of `develop` (v0.3.1 back-merge
+  `14b7ef1` present); keystore `android/owntone-release.keystore` matched
+  the public anchor (`4ec2d77…b66e` == `tools/keystore/checksum.sha256`;
+  release.sh re-verified in preflight); real release delta v0.3.1→develop
+  = **issue #108 (PR #109, squash `642ac50`) + issue #112 (PR #113,
+  squash `2a5138f`)** + docs records only — computed via the tree diff
+  `git diff v0.3.1..develop` (the `main..develop` log over-reports
+  because squash merges re-SHA the same contents; compare trees, not
+  logs).
+- `release/v0.3.2` from develop `2a5138f`; version trio **on the release
+  branch**: pubspec `0.3.2+6` (versionCode climb over the max ever
+  tagged, v0.3.1 `+5`), `kAppVersion` mirror (test-asserted),
+  `docs/RELEASE-NOTES.md` rewritten for 0.3.2 — gates line 737/737, the
+  two changes described with their PR citations, the stale
+  "disabled-but-visible" Outputs bullet and the Notification bullet
+  updated to the post-#112/post-#108 contract, and the device-gate
+  section gained the 0.3.2 delta record; signing unchanged since 0.1.1
+  → **no uninstall/reinstall warning** needed.
+- Local gates on `5a70c4a`: analyze 0 · format 132 files 0-changed ·
+  737/737 · debug APK. RC PR **#114 → main**: required `gates` passed on
+  BOTH runs (branch-push RC + PR) → squash-merged `be62fd7`.
+- `./release.sh` from synced main (confirmation fed non-interactively,
+  user present): gates re-ran, three per-ABI release APKs built (arm64
+  19M / v7a 17M / x86_64 21M), **all cert-checked against the release
+  key**, SHA256SUMS generated, tag `v0.3.2` pushed, GitHub release
+  published with the generated provenance header:
+  https://github.com/jptrsn/owntone_remote/releases/tag/v0.3.2
+  (**Latest** marker confirmed — not draft/prerelease). **Tag-push gates
+  cross-check GREEN** (run 48835500580 success — the published
+  artifact's toolchain claim holds). Obtainium guidance unchanged (repo +
+  ABI-filter toggle).
+- Post-release **back-merge `main` → develop as a TRUE MERGE** (PR #115,
+  merged `23b0240`, NOT squashed — the next release cut's preflight
+  depends on the ancestry; verified `merge-base --is-ancestor` OK, and
+  the merge's tree delta over develop == the version trio only).
+  Precedent: PRs #106/#101.
+
+**Device/server posture:** no devices touched for this release; zero
+server calls (gates exclude the live-tagged tests; `release.sh` does not
+touch the server). Release-binary policy: both deltas carry their own
+device records — #108's Pixel 6 host pass (disconnect-clear +
+reconnect-restore observed with record-count + logcat evidence; server
+`pause`, all outputs deselected, no playback ever triggered) and #112's
+Pixel 6 host pass (hidden-volume shape + immediate unguarded toggle
+observed; "no dialog while playing" + row-semantics rows WITHHELD on
+device with named substitute test proofs); the runtime surface outside
+both deltas is unchanged since dv-003/004 — same policy as
+0.2.0/0.3.0/0.3.1.
