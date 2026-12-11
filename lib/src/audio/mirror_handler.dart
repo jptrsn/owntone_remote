@@ -349,8 +349,10 @@ class MirrorAudioHandler extends BaseAudioHandler {
   /// Issue #108 (honest-card rule): the platform side of clearing the media
   /// notification while the app is disconnected — a card whose transport taps
   /// are swallowed by [PlayerController._action] must not stay in the tray.
-  /// Implemented by `MediaNotificationGuard.kt` (cancel + the detached-record
-  /// watcher), attached from `OwntoneRemotePlugin.onAttachedToEngine`.
+  /// Implemented by `MediaNotificationGuard.kt` (cancel: `stopForeground`
+  /// REMOVE via the audio_service bridge, plus the detached-record
+  /// direct-cancel fallback), attached from
+  /// `OwntoneRemotePlugin.onAttachedToEngine`.
   static const mediaNotificationChannel = MethodChannel(
     'owntone_remote/media_notification',
   );

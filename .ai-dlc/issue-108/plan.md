@@ -209,9 +209,26 @@ Confirmation run on the v2 build (below) closed the falsification: revoke
 | 2 | Reconnect restores the card with FGS flags | **DONE** — 22:22:54 evidence above (`isForeground=true`, 3 actions) |
 | 3 | Disconnect with screen off does not defer reconnect detection | **DONE** — 22:25:31 evidence above (reconnected while Dozing, no FGS) |
 | 4 | Watcher behavior on a platform revoke (scope 2) | **DONE — falsified, watcher dropped by user decision** — 22:35:32 evidence above (postTime = revoke moment, `staleRemnant=false` forever) |
-| 5 | Gates: `flutter analyze` 0 issues; `dart format` clean; `flutter test --exclude-tags live` green; `flutter build apk --debug` | **DONE** on the final tree (watcher removed): analyze 0 issues; format clean (132 files, 0 changed); 737/737; build ✓ |
+| 5 | Gates: `flutter analyze` 0 issues; `dart format` clean; `flutter test --exclude-tags live` green; `flutter build apk --debug` | **DONE** on the final tree (watcher removed): analyze 0 issues; format clean — **123 files** (clean-tree count; a local run reports 132 because `dart format` does not honour .gitignore and counts 9 generated `build/`/`.dart_tool/` files — the PR tree and CI carry 123; r1 review finding 2); 737/737; build ✓ |
 | 6 | Old-bug regression: pause → 11 min idle → resume reachable | **NOT APPLICABLE as written** — v2 does not keep the card alive through the dead window (platform behavior, ecosystem-standard); the honest card is gone by design. The user-facing improvement: no dead-controls card ever; reconnect restores the card in seconds (measured). Watcher dropped by user decision. |
 | 7 | Final artifact smoke (post watcher-removal rebuild, pid 9103) | **DONE** — connect 23:00:27 → `isForeground=true`; disconnect 23:00:58 → `stopForeground=true ... after=null`, record 0; reconnect 23:01:14 → `honest-card: connected -> true` → `isForeground=true ... NO_CLEAR\|FOREGROUND_SERVICE` |
+
+## REVIEW RECORD
+
+- **Round 1 (2026-12-10/11, independent reviewer, attended session):**
+  APPROVE — 0 blocker / 0 major / 2 minor / 1 nit. Report posted to PR #109
+  (comment 7623865356): mutation log (a)/(c)/(d) killed, (b)/(b1) exposed the
+  finding-1 gap; claims audit held every derivable figure (600.0 s anchor,
+  postTime deltas, gate counts except the format figure, audio_service/SDK
+  source citations).
+- **Fix round (same branch):** finding 1 — added the stopped-branch
+  suppression test (the entry-guard-only mutation now goes red; verified by
+  mutation run, restored from backup per the repo trap rule); finding 2 —
+  the format figure corrected to the clean-tree count (123) here and in the
+  session log; finding 3 (nit) — the stale "watcher" wording in the
+  `mediaNotificationChannel` declaration comment reworded. The probe-race
+  test stays a documented residual (needs a delay-capable artwork fake;
+  reviewer-scoped optional; noted in the test suite header).
 
 ## RISKS / NOTES
 

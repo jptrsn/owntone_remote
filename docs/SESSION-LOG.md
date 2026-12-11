@@ -4451,15 +4451,30 @@ outputs deselected throughout — no playback ever triggered):**
   → `isForeground=true`; disconnect 23:00:58 → `stopForeground=true ...
   after=null`, count 0; reconnect 23:01:14 → restored with the FGS flag.
 
-**Gates (final tree):** `flutter analyze` 0 issues; `dart format` 132 files
-0 changed; `flutter test --exclude-tags live` 737/737; `flutter build apk
---debug` ✓.
+**Gates (final tree):** `flutter analyze` 0 issues; `dart format` clean —
+**123 files** (clean-tree count; a local run reports 132 because `dart
+format` does not honour .gitignore and counts 9 generated `build/`/
+`.dart_tool/` files — the PR tree and CI carry 123; corrected post-review,
+PR #109 r1 finding 2); `flutter test --exclude-tags live` 737/737;
+`flutter build apk --debug` ✓.
 
-**Environment facts recorded for the next session:** server volume observed
-35→71 this session (unexplained — owntone_sync or user action; state left at
-71, outputs deselected); `screen_off_timeout=600000` set on the Pixel 6 this
-session; phone WiFi on, screen Dozing at exit.
+**Environment facts recorded for the next session:** server drift observed
+mid-session — volume 35→71→15, item 223280→222196, and ESP-CAAC64
+re-selected, all by an external actor (the documented autonomous
+`owntone_sync` on the Pixel 6 is the standing suspect; `dev.educoder.
+owntone_sync` confirmed installed) — **`state` stayed `pause` throughout**,
+so no audio could flow and no incident occurred (exit verified 23:1x by
+read-only GET: `pause`, volume 15, item 222196, ESP-CAAC64 selected,
+remaining outputs unselected); `screen_off_timeout=600000` set on the
+Pixel 6 this session; phone WiFi on, screen Dozing at exit, media card
+present (final artifact build).
 
-**State:** branch `fix/108-honest-card` carries the v2 work (committed,
-nothing pushed pending user go-ahead). Next: PR → develop + issue #108 public
-record update (cancel-refusal finding, final fix shape, watcher falsification).
+**State:** branch `fix/108-honest-card` carries the v2 work — pushed;
+PR #109 → develop (full evidence table in the body); issue #108 public
+record posted (comment 7623406144). Independent review round 1: APPROVE
+(0 blocker / 0 major / 2 minor / 1 nit — report posted to the PR,
+comment 7623865356); fix round applied (stopped-branch suppression test
+that kills the entry-guard-only mutation, mutation-verified; format figure
+corrected to the clean-tree 123; stale watcher wording in the channel
+declaration reworded; probe-race test documented as residual). Next:
+round-2 review of the fixes → squash-merge → explicit `gh issue close`.

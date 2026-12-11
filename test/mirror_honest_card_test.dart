@@ -47,7 +47,17 @@ import 'fakes/fake_ws_channel.dart';
 ///     has no edge when the server was playing at disconnect) followed by
 ///     the real mirrored state;
 ///  4. no platform side (unit tests, other runners) → the cancel is a safe
-///     no-op; `MissingPluginException` must not escape the unawaited path.
+///     no-op; `MissingPluginException` must not escape the unawaited path;
+///  5. the stopped-branch publishes (`mediaItem.add(stoppedMediaItem())` +
+///     the `playbackState` tail — both OUTSIDE the post-probe guard) are
+///     suppressed too: only the entry guard covers them (PR #109 r1
+///     finding 1).
+///
+/// Known residual (documented, not covered): the post-probe guard's unique
+/// coverage — a disconnect landing inside the `ArtworkProbe` await — has no
+/// test; a probe-race test needs a delay-capable artwork fake (the shared
+/// `FakeArtworkHttp` answers synchronously) and the reviewer scoped it
+/// optional (PR #109 r1 finding 1).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -156,6 +166,73 @@ void main() {
             'message while the service believes it is foreground',
       );
     });
+
+    test(
+      'disconnect with the server stopped: the stopped branch publishes '
+      'nothing either — its mediaItem.add(stoppedMediaItem()) and the '
+      'playbackState tail sit OUTSIDE the post-probe guard, so only the '
+      'entry guard suppresses them (PR #109 r1 finding 1: removing only '
+      'the entry guard left the suite green; this is the mutation killer)',
+      () async {
+        server.wireState = 'stop';
+        channels.single.serverSend('{"notify":["player"]}');
+        await pump(200);
+        expect(
+          player.player?.isStopped,
+          isTrue,
+          reason: 'harness precondition: the mirror is stopped',
+        );
+
+        final handler = await buildHandler();
+        final publishedStates = <PlaybackState>[];
+        final publishedItems = <MediaItem?>[];
+        final subStates = handler.playbackState.listen(publishedStates.add);
+        final subItems = handler.mediaItem.listen(publishedItems.add);
+        addTearDown(subStates.cancel);
+        addTearDown(subItems.cancel);
+
+        await handler.start();
+        await pump(100);
+
+        // Liveness: the stopped branch must actually publish while connected
+        // (the entry-guard removal is only detectable on a path that really
+        // publishes) — otherwise the suppression assertion below is vacuous.
+        final before = publishedStates.length + publishedItems.length;
+        channels.single.serverSend('{"notify":["player"]}');
+        await pump(300);
+        expect(
+          publishedStates.length + publishedItems.length,
+          greaterThan(before),
+          reason:
+              'harness precondition: the stopped branch publishes while '
+              'connected',
+        );
+
+        handler.setConnected(false);
+        await pump();
+        final statesAfterDisconnect = publishedStates.length;
+        final itemsAfterDisconnect = publishedItems.length;
+
+        channels.single.serverSend('{"notify":["player"]}');
+        await pump(300);
+        expect(
+          publishedStates.length,
+          statesAfterDisconnect,
+          reason:
+              'no playbackState publish while disconnected — the stopped '
+              'branch tail would resurrect the card (audio_service re-posts '
+              'on every setState while it believes it is foreground)',
+        );
+        expect(
+          publishedItems.length,
+          itemsAfterDisconnect,
+          reason:
+              'no mediaItem publish while disconnected — same resurrection '
+              'path via audio_service setMetadata (both streams are the '
+              'card; both must stay silent)',
+        );
+      },
+    );
 
     test('disconnect stops the position ticker — it publishes playing:true '
         'every second on its own and would resurrect the card', () async {
