@@ -4469,12 +4469,17 @@ remaining outputs unselected); `screen_off_timeout=600000` set on the
 Pixel 6 this session; phone WiFi on, screen Dozing at exit, media card
 present (final artifact build).
 
-**State:** branch `fix/108-honest-card` carries the v2 work — pushed;
-PR #109 → develop (full evidence table in the body); issue #108 public
-record posted (comment 7623406144). Independent review round 1: APPROVE
-(0 blocker / 0 major / 2 minor / 1 nit — report posted to the PR,
-comment 7623865356); fix round applied (stopped-branch suppression test
-that kills the entry-guard-only mutation, mutation-verified; format figure
-corrected to the clean-tree 123; stale watcher wording in the channel
-declaration reworded; probe-race test documented as residual). Next:
-round-2 review of the fixes → squash-merge → explicit `gh issue close`.
+**State:** branch `fix/108-honest-card` carried the v2 work — PR #109 →
+develop, independent review round 1 APPROVE (0 blocker / 0 major /
+2 minor / 1 nit — report on the PR, comment 7623865356), fix round
+applied (stopped-branch suppression test that kills the entry-guard-only
+mutation, mutation-verified; format figure corrected to the clean-tree
+123; stale watcher wording in the channel declaration reworded;
+probe-race test documented as residual), round 2 APPROVE (0/0/0/1 nit —
+comment 7624673203; sole nit: the 9-file format delta is old review
+scratch under `build/`, not tool-generated — wording deferred to a
+future docs pass), CI gates green; **squash-merged `642ac50`
+2026-12-11**, branch deleted local+remote. **Issue #108 closed on the
+user's decision** (asked before closing, user chose "close it now"):
+the honest-card fix covers every scoped dead-controls state; the 600 s
+paused-revoke remains documented platform behaviour, not a defect.
