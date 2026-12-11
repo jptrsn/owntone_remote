@@ -71,3 +71,18 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Issue #108 (honest-card): AudioServiceBridge.java — in audio_service's
+    // own package, like the field it reaches — calls stopForeground on
+    // audio_service's package-private AudioService.instance. javac must
+    // complete AudioService's superclass chain (androidx.media.
+    // MediaBrowserServiceCompat) to resolve that call, and audio_service
+    // declares androidx.media as `implementation`, which Gradle hides from
+    // consumers' compile classpath. compileOnly = compile-time visibility
+    // only; the class is already in the runtime APK via audio_service.
+    // Version pinned to match audio_service 0.18.19's declaration; if an
+    // audio_service upgrade moves it, this line breaks the build loudly
+    // rather than the bridge silently failing at runtime.
+    compileOnly("androidx.media:media:1.7.0")
+}

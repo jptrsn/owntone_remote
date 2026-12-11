@@ -225,6 +225,12 @@ class MirrorAudioHandler extends BaseAudioHandler {
   /// never receive a volume key.
   bool _appForeground = false;
 
+  /// Issue #108: whether the server is currently reachable. Defaults to
+  /// `true` because audio init is gated on the first successful connection
+  /// (`main.dart`), so a handler that exists is connected by construction;
+  /// [setConnected] flips it on every later phase change.
+  bool _connected = true;
+
   /// Pushed from main() on every app lifecycle transition.
   ///
   /// It used to re-publish the playback info so the session's volume-control
@@ -241,6 +247,94 @@ class MirrorAudioHandler extends BaseAudioHandler {
     }
   }
 
+  // -- issue #108: the honest-card lifecycle -------------------------------
+  //
+  // The tray must never hold a card whose transport taps cannot reach the
+  // server. Two states violate that rule, with two different responses:
+  //
+  //  - **Disconnected**: the FGS, session and notification stay alive but
+  //    every tap is swallowed by [PlayerController._action] — a rendered
+  //    card with dead controls. Response: cancel the notification, suppress
+  //    publishes (audio_service's `setState` re-posts the notification on
+  //    every state message while the service thinks it is foreground, so a
+  //    single publish would resurrect the card), and stop the position
+  //    ticker (it would otherwise keep publishing `playing: true`).
+  //  - **Idle-revoked** (Android 14+ stops the media FGS 600 s after the
+  //    session leaves `play`): the card is already gone from every rendered
+  //    surface, and the lingering detached record's controls still work
+  //    (session alive, server reachable) — nothing to clear, and a
+  //    watcher that tried was falsified on device: the platform's revoke
+  //    re-enqueues the record (postTime = revoke moment, measured twice
+  //    with the app silent), so no postTime-bound rule can identify one.
+  //    Full record: `.ai-dlc/issue-108/plan.md`.
+  //
+  // Reconnection restores the card through the existing wake mechanism: a
+  // `playing` false→true edge is the only thing that re-enters the
+  // foreground (`AudioService.enterPlayingState`; `onStartCommand` merely
+  // forwards media-button intents), and that edge also restarts Android's
+  // 600 s engagement window. Because the Java-side `playing` field may still
+  // be `true` when the disconnect happened (the server was playing when we
+  // lost it), a true→true publish has no edge — hence the leading paused-
+  // shaped reset below: reset the field, fire the edge, settle the mirror.
+  // The reset and the wake are momentary mirrored-state lies (sub-frame,
+  // platform-channel-internal, server untouched) — the same class of cost as
+  // the boot wake's synthetic `playing: true`, documented in [_wakeMediaSession].
+
+  /// Pushed from [ConnectionController] phase changes via `main.dart`.
+  void setConnected(bool connected) {
+    if (_connected == connected) return;
+    // #108 observability: the honest-card lifecycle transitions are the
+    // lines a device capture needs to tell "never asked to clear" apart
+    // from "asked, platform did not comply" (same precedent as the #82
+    // click log).
+    _logger.i('honest-card: connected -> $connected');
+    _connected = connected;
+    if (!connected) {
+      _stopPositionTicker();
+      unawaited(_cancelMediaNotification());
+    } else {
+      unawaited(_rewakeMediaSession());
+    }
+  }
+
+  /// Ask the platform to clear the media notification (issue #108). A
+  /// missing Android side (unit tests, other runners) is the safe direction:
+  /// the card simply stays, as before.
+  Future<void> _cancelMediaNotification() async {
+    try {
+      await mediaNotificationChannel.invokeMethod<bool>('cancel');
+    } on MissingPluginException {
+      // No Android side: nothing to clear.
+    } on PlatformException {
+      // Same treatment; the platform decides what it can clear.
+    }
+  }
+
+  /// The reconnect counterpart of the boot wake: [false, true, real]. See
+  /// the lifecycle comment above for why the leading reset is load-bearing.
+  Future<void> _rewakeMediaSession() async {
+    final p = _player.player;
+    if (p == null) return;
+    final position = Duration(milliseconds: p.itemProgressMs ?? 0);
+    playbackState.add(
+      PlaybackState(
+        controls: controlsFor(p),
+        processingState: AudioProcessingState.ready,
+        playing: false,
+        updatePosition: position,
+      ),
+    );
+    playbackState.add(
+      PlaybackState(
+        controls: controlsFor(p),
+        processingState: AudioProcessingState.ready,
+        playing: true,
+        updatePosition: position,
+      ),
+    );
+    await _sync();
+  }
+
   // -- foreground volume key path (R-06/D20, issue #84) ----------------------
 
   /// Kotlin side: `VolumeKeys` (fed by `MainActivity.onKeyDown`/`onKeyUp`/
@@ -251,6 +345,17 @@ class MirrorAudioHandler extends BaseAudioHandler {
   /// never routes those keys to the media session (see
   /// [sessionVolumeControlType]).
   static const volumeKeyChannel = MethodChannel('owntone_remote/volume_keys');
+
+  /// Issue #108 (honest-card rule): the platform side of clearing the media
+  /// notification while the app is disconnected — a card whose transport taps
+  /// are swallowed by [PlayerController._action] must not stay in the tray.
+  /// Implemented by `MediaNotificationGuard.kt` (cancel: `stopForeground`
+  /// REMOVE via the audio_service bridge, plus the detached-record
+  /// direct-cancel fallback), attached from
+  /// `OwntoneRemotePlugin.onAttachedToEngine`.
+  static const mediaNotificationChannel = MethodChannel(
+    'owntone_remote/media_notification',
+  );
 
   bool _volumeKeysStarted = false;
 
@@ -357,6 +462,11 @@ class MirrorAudioHandler extends BaseAudioHandler {
   /// notification progress bar fresh with 1 s ticker while the server
   /// plays (OwnTone sends no periodic `player` events).
   Future<void> _sync() async {
+    // Issue #108: while disconnected the mirror publishes nothing — the
+    // card was just cleared, and audio_service's `setState` re-posts the
+    // notification on every state message while the service believes it is
+    // foreground, so one publish would resurrect a card with dead controls.
+    if (!_connected) return;
     final p = _player.player;
     final item = _player.nowPlaying;
     // Issue #83: `stop` is authoritative over the item. OwnTone keeps
@@ -376,6 +486,9 @@ class MirrorAudioHandler extends BaseAudioHandler {
       final artwork = item.artworkUrl;
       final hideArtwork =
           artwork != null && await ArtworkProbe.isNoArtwork(artwork);
+      // Issue #108: a disconnect can land during the probe's await — a
+      // publish resuming after it would resurrect the card just cleared.
+      if (!_connected) return;
       // The await let another (newer) sync start if the item changed —
       // every _nowPlaying replacement is followed by a notifyListeners →
       // _sync, so skipping here never drops metadata.

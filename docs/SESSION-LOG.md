@@ -4350,3 +4350,131 @@ the #104 delta carried its own Pixel 6 host device pass + two-round
 agentic review before merge (report `.ai-dlc/issue-103/reports/103.md`);
 runtime surface unchanged since dv-003/004 passes — same policy as
 0.2.0/0.3.0.
+
+## 2026-12-10 (evening) — issue #108: the honest card — v1 heartbeat
+falsified, v2 clear-on-disconnect built and device-verified (opencode)
+
+**Intent:** fix issue #108 (pause/resume from the media notification, lock
+screen, and shade does not reach the OwnTone server while the app is open).
+Attended host session, user present and directing (user is the issue
+reporter). Branch `fix/108-honest-card` off develop `767bcec`. Full record:
+`.ai-dlc/issue-108/plan.md`.
+
+**Root cause (carried from the afternoon investigation):** the dispatch chain
+is healthy whenever the card is alive; the failure is Android 14+ engagement
+revocation — `MediaSessionService.setFgsInactiveLocked` stops the mirror's
+media FGS 600 s after the last playback-state transition out of play, and a
+paused session never transitions back, so resume is unreachable ~10 min into
+any pause.
+
+**v1 (paused heartbeat) — falsified on device, reverted.** Republishing the
+paused state every 5 min does NOT refresh the 600 s window: same-state
+republishes are inert; only a `playing` false→true edge refreshes it
+(`AudioService.enterPlayingState` → `startForegroundService` +
+`startForeground`; proven from background on this device: 17:56 revoke →
+18:04 re-assert → 18:14 re-revoke). Commit `f4a1717` reverted via
+`git reset --hard HEAD~1`; falsification posted to issue #108 (comment
+7606911443). Ecosystem check: platform-wide behavior (androidx/media#672
+"working as intended"; Pocket Casts / AntennaPod / Spotify all lose the
+paused card); no upstream fix in audio_service 0.18.19 (latest).
+
+**v2 (honest card) — user-approved scope 1+2; shipped scope 1, scope 2
+dropped by user decision after device falsification.** User rule (verbatim):
+"We can't leave a card that has controls in the UI when those controls don't
+do anything, so we should clear the card from the notification tray when that
+happens."
+
+- **Scope 1 mechanism — two falsifications to the final shape.** (a)
+  `NotificationManager.cancel()` on the app's own FGS notification is REFUSED
+  by the platform (AOSP NMS: "Don't allow client applications to cancel
+  foreground service notis"; measured silent no-op on the Pixel 6 — the
+  record survived 90 s+ of polling with unchanged `when`). (b) The sanctioned
+  removal is leaving the foreground from inside the service:
+  `stopForeground(STOP_FOREGROUND_REMOVE)` (SDK docs: cancels the
+  notification and removes it from display; the service keeps running as a
+  started service). `AudioService.instance` is package-private in audio_service
+  0.18.19 → `AudioServiceBridge.java` in audio_service's own package
+  (`android/app/src/main/java/com/ryanheise/audioservice/`): Kotlin cannot
+  resolve Java package-private members at all (measured: "Unresolved
+  reference 'instance'" from a same-package Kotlin file), Java's rules allow
+  it; javac needs AudioService's superclass
+  (`androidx.media.MediaBrowserServiceCompat`) → the app gains
+  `compileOnly("androidx.media:media:1.7.0")` (matches audio_service's own
+  declaration; runtime APK unchanged). Design intent: a plugin upgrade
+  renaming the field breaks the BUILD — the loud direction — never fails
+  silently at runtime (the reflection alternative).
+- **Dart side** (`lib/src/audio/mirror_handler.dart`): `setConnected(bool)`
+  pushed from `main.dart`'s connection listener — disconnect: stop the
+  position ticker + suppress publishes in `_sync()` (audio_service's
+  `updateNotification()` re-posts on every setState while the service believes
+  it is foreground — one publish would resurrect a dead-controls card) +
+  invoke the guard's `cancel`; reconnect: `_rewakeMediaSession()` publishes
+  `[false, true, real]` — the leading reset is load-bearing (the Java-side
+  `playing` field may still be true from before the disconnect, so a true→true
+  publish has no edge), the false→true edge re-enters the foreground through
+  audio_service's own `enterPlayingState`, the settle publishes the real
+  (paused) state — the boot wake's shape.
+- **Guard** (`MediaNotificationGuard.kt`): `cancel` handler = bridge
+  `stopForegroundRemove()` + direct-cancel fallback for already-detached
+  records (the refusal applies only to live FGS records) + `honest-card:`
+  Dart lines and guard `Log.i` (the #82 click-log precedent).
+- **Scope 2 (post-revoke watcher) — mechanism falsified, dropped.** The
+  platform's own revoke re-enqueues the record (flag-stripping requires a new
+  post; postTime = the revoke moment — measured 21:46:06.098→.117 and
+  22:35:32.189→.206, both with the app provably silent), so the watcher's
+  postTime rule (`postTime <= lastAttachedPostTime`) can never fire.
+  Analysis: a revoked-but-connected record's controls still work (session
+  alive, server reachable) and it renders nothing on the Pixel 6 (no shade
+  row, no lock-screen tile — screenshot evidence); the disconnected state —
+  the only state with genuinely dead controls — is fully covered by scope 1
+  (attached: stopForeground REMOVE; detached: direct-cancel fallback; both
+  measured). The 600 s paused revoke stays as documented platform behavior.
+
+**Device evidence (Pixel 6 `25071FDF600953`; server `state=pause`, all
+outputs deselected throughout — no playback ever triggered):**
+- Build A (pid 8121): baseline card id=1124 `NO_CLEAR|FOREGROUND_SERVICE
+  actions=3`, `isForeground=true` → disconnect 22:22:04 (`connection:
+  connected → offline` + `honest-card: connected -> false` → `cancel result:
+  stopForeground=true before=1124 after=null` — record removed within the
+  handler turn; record count 0; ServiceRecord survives as a started service)
+  → reconnect 22:22:54 (`offline → connected` → `honest-card: connected ->
+  true` → `isForeground=true`, FGS flag back). Firewall trade-off test:
+  disconnect 22:24:11 → 60 s Dozing without FGS → wifi on → reconnect
+  22:25:31 WHILE Dozing — **no deferral** (a started service + the partial
+  wake lock is network-allowed; the 2026-10-26 no-FGS deny finding does not
+  apply to this state). Watcher confirmation: revoke 22:35:32.189 = exactly
+  600.0 s after the 22:25:32 re-wake settle; postTime 22:35:32.206;
+  `staleRemnant=false` forever. Detached-remnant fallback: disconnect
+  22:37:46 over a revoked record → `after=1124 attachedAfter=false` →
+  direct cancel → count 0 → reconnect 22:38:01 → restored.
+- Final artifact (pid 9103, post watcher-removal rebuild): connect 23:00:27
+  → `isForeground=true`; disconnect 23:00:58 → `stopForeground=true ...
+  after=null`, count 0; reconnect 23:01:14 → restored with the FGS flag.
+
+**Gates (final tree):** `flutter analyze` 0 issues; `dart format` clean —
+**123 files** (clean-tree count; a local run reports 132 because `dart
+format` does not honour .gitignore and counts 9 generated `build/`/
+`.dart_tool/` files — the PR tree and CI carry 123; corrected post-review,
+PR #109 r1 finding 2); `flutter test --exclude-tags live` 737/737;
+`flutter build apk --debug` ✓.
+
+**Environment facts recorded for the next session:** server drift observed
+mid-session — volume 35→71→15, item 223280→222196, and ESP-CAAC64
+re-selected, all by an external actor (the documented autonomous
+`owntone_sync` on the Pixel 6 is the standing suspect; `dev.educoder.
+owntone_sync` confirmed installed) — **`state` stayed `pause` throughout**,
+so no audio could flow and no incident occurred (exit verified 23:1x by
+read-only GET: `pause`, volume 15, item 222196, ESP-CAAC64 selected,
+remaining outputs unselected); `screen_off_timeout=600000` set on the
+Pixel 6 this session; phone WiFi on, screen Dozing at exit, media card
+present (final artifact build).
+
+**State:** branch `fix/108-honest-card` carries the v2 work — pushed;
+PR #109 → develop (full evidence table in the body); issue #108 public
+record posted (comment 7623406144). Independent review round 1: APPROVE
+(0 blocker / 0 major / 2 minor / 1 nit — report posted to the PR,
+comment 7623865356); fix round applied (stopped-branch suppression test
+that kills the entry-guard-only mutation, mutation-verified; format figure
+corrected to the clean-tree 123; stale watcher wording in the channel
+declaration reworded; probe-race test documented as residual). Next:
+round-2 review of the fixes → squash-merge → explicit `gh issue close`.
