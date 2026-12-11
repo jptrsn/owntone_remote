@@ -130,9 +130,10 @@ volume (`PUT /api/player/volume?output_id=`). PIN dialog for
 - toggling one output sends the full selected-id set (not N toggle calls);
 - per-output volume verified via `GET /api/outputs`;
 - PIN prompted before enabling a protected output.
-- volume control rendered **disabled (but visible)** for every output where
-  `selected == false` (OwnTone web-UI parity — issue #19), and enablement
-  follows the live `outputs` websocket update, not just the initial fetch;
+- volume UI (slider + numeric label) **hidden** for every output where
+  `selected == false` (issue #112, superseding #19's disabled-but-visible
+  shape), and slider presence follows the live `outputs` websocket update,
+  not just the initial fetch;
 - deselecting an output while **≥1 output stays selected** is **silent**
   even during playback — audio simply continues on the remaining outputs
   (OwnTone web-UI parity — issue #20); deselecting the **only** selected
