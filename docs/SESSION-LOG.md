@@ -4483,3 +4483,66 @@ future docs pass), CI gates green; **squash-merged `642ac50`
 user's decision** (asked before closing, user chose "close it now"):
 the honest-card fix covers every scoped dead-controls state; the 600 s
 paused-revoke remains documented platform behaviour, not a defect.
+
+## 2026-12-11 — issue #112: outputs UX — unguarded enable + hidden volume UI for unselected outputs (opencode)
+
+**Intent:** issue #112 (user decisions 2026-12-11, each reversing an
+earlier one): (1) enabling an output applies immediately — the 2026-10-22
+"Server is playing" confirm is gone (the PIN dialog for protected outputs
+stays — authentication, not a guard); (2) unselected outputs render no
+volume UI at all (slider + numeric label hidden, superseding #19's
+disabled-but-visible shape), and the row semantics label drops the volume
+clause for unselected rows. The #20 deselect flow (silent multi-deselect,
+last-output confirm + stop) is untouched. Attended host session, user
+present and directing (user is the issue reporter); the software factory is
+not running on this project. Branch `fix/issue-112-outputs-ux` off
+develop `6a590f4`. Full record: `.ai-dlc/issue-112/plan.md` (adversarially
+reviewed over two rounds — final verdict NO-CORRECTIONS-REQUIRED, review
+log inside the plan; the plan was posted to issue #112 before the build).
+
+**Changes:** `outputs_screen.dart` — `_withPlayingGuard` deleted (its only
+caller was the enable path; enable no longer refetches player state — the
+2026-10-23 C3 stale-slice lesson applied to the guard's decision, and with
+no decision on the enable path there is nothing left to stale-read; the
+last-deselect fresh read is untouched); `_onCheckbox` enable path →
+`_enableProtected` (PIN → `enableWithPin`) or `toggle`; `_OutputRow`
+renders the numeric label + slider only when `output.selected` (rendered
+sliders gate on `enabled` alone); semantics label per selected/unselected.
+Doc-comment-only touch to `outputs_controller.dart` (its `toggle` doc
+claimed the guard lived in the UI — review round 1 finding 1). Tests: the
+guard group (4 tests) and the #19 group (2 tests) replaced by
+`R-09 enabling is unguarded (issue #112)` (2 tests) +
+`R-09 volume UI hidden for unselected outputs (issue #112, supersedes #19)`
+(3 tests, incl. a `bySemanticsLabel` row-label test); the rendering test
+updated to labels-on-selected-rows-only; the #20 group (5) and the
+selection/PIN groups stay green untouched. Docs: REQUIREMENTS R-09 clause +
+SCREENS Outputs section (layout item, semantics bullet, guard bullet →
+unguarded bullet, States row). RELEASE-NOTES deliberately untouched (its
+disabled-but-visible line is the v0.1.0 historical record).
+
+**Gates (repo root):** `flutter analyze` → "No issues found!";
+`dart format --output=none --set-exit-if-changed .` → "Formatted 132 files
+(0 changed)"; `flutter test --exclude-tags live` → 737/737;
+`flutter build apk --debug` → ✓ app-debug.apk.
+
+**Device pass (Pixel 6 `25071FDF600953`, host session; server verified
+`pause` before any action; outputs snapshot before the one mutation,
+restored after; session screenshots dev-04/05/06 in the host temp dir):**
+- D1 rendering — OBSERVED: unselected rows render checkbox + name + type
+  only; the selected row (ESP-CAAC64) shows its slider + "15" label.
+- D2 unguarded toggle — OBSERVED: tap on "Bathroom display" (unselected,
+  server verified paused) → checkbox checked and the row gains its volume
+  UI in place, no dialog anywhere on screen; `GET /api/outputs` →
+  `selected after tap: ['Bathroom display', 'ESP-CAAC64']` immediately.
+  Restore tap → `selected after restore: ['ESP-CAAC64']` == snapshot and
+  `player state: pause`.
+- D3 "no dialog while playing" — WITHHELD on device: observing it requires
+  starting playback (supervised, AGENTS §1). Substitute proof: the two
+  widget tests with fixture `state=play` (T1, T2).
+- D4 row semantics — WITHHELD on device: the Pixel 6 a11y bridge is dead
+  (AGENTS.md). Substitute proof: the `bySemanticsLabel` widget test (T5).
+- Implementation deviation from the plan, recorded: the semantics test
+  matches unanchored substrings plus a whole-tree single-`volume`-match
+  assertion, because the row container node's label is the explicit label
+  **plus the merged child texts** (verified by dumping the semantics
+  tree), so anchored `$` regexes cannot match it.

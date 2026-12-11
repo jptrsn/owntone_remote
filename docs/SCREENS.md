@@ -214,15 +214,16 @@ per D6); the app bar stays as specified in unit 001/002.
    playing).
 3. **Output rows**, one per `GET /api/outputs` entry, server order. Each
    row: checkbox (selected state) · name · type string · lock marker if
-   `has_password`/`needs_auth_key` · numeric volume label · per-output
-   volume slider (0–100).
+   `has_password`/`needs_auth_key` · (selected rows only) numeric volume
+   label · per-output volume slider (0–100). Unselected rows render no
+   volume UI at all (issue #112, superseding #19's disabled-but-visible).
 
 - **Type rendering:** the string as-is (`Chromecast`, `AirPlay 1`,
   `ALSA`, …). No icons, no parsing — unknown types are display-only text
   (docs/API.md).
-- Rows carry a compound semantics label
-  (`<name>, <type>, selected|not selected, volume N`) so UI checks can
-  read them deterministically.
+- Rows carry a compound semantics label (`<name>, <type>,
+  selected|not selected`, plus `, volume N` on selected rows only — issue
+  #112) so UI checks can read them deterministically.
 
 ### Data
 
@@ -239,11 +240,12 @@ per D6); the app bar stays as specified in unit 001/002.
 
 ### Interaction design (decided in unit 004)
 
-- **Playing-guard dialog on enabling (user decision 2026-10-22, scoped to
-  enabling by issue #20):** while the server state is `play`, *enabling*
-  an output redirects/duplicates live audio onto it — a confirmation
-  dialog ("Server is playing — moving outputs redirects live audio.
-  Continue?") appears before the change. Paused/stopped: no dialog.
+- **Enabling is unguarded (issue #112, user decision 2026-12-11 —
+  supersedes the 2026-10-22 playing-guard decision):** while the server
+  plays, enabling an output redirects/duplicates live audio onto it and
+  the change applies immediately — no confirmation dialog, in any player
+  state. Protected outputs still go through the PIN dialog (authentication,
+  not a guard).
 - **Conditional deselect (issue #20, OwnTone web-UI parity — its webplayer
   confirms nothing on output toggles):** deselecting one of **several**
   selected outputs is **silent** even while playing (audio continues on
@@ -270,7 +272,7 @@ per D6); the app bar stays as specified in unit 001/002.
 | State | Rendering |
 |---|---|
 | First fetch | spinner (connected) / "Waiting for the server…" (not connected) |
-| Loaded | rows, checkboxes + sliders enabled |
+| Loaded | rows, checkboxes enabled; selected rows carry the volume slider + label |
 | Empty server | "No outputs on this server." |
 | Offline | banner up; checkboxes + sliders disabled; stale rows stay visible |
 | Sync error | error strip over the stale list; controls stay enabled (REST may still work — R-02) |

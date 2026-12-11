@@ -14,8 +14,9 @@ import 'fakes/fake_ws_channel.dart';
 
 const _cfg = ServerConfig(host: '10.0.0.5', port: 3689);
 
-/// Unit 004 fixture: a stateful outputs server + a minimal player, so the
-/// screen's guard (player `play`) can be exercised.
+/// Unit 004 fixture: a stateful outputs server + a minimal player — the
+/// player `play` state drives the issue-#20 deselect flow (enabling is
+/// unguarded since issue #112).
 class Fixture {
   Fixture();
 
@@ -59,7 +60,8 @@ class Fixture {
   final List<String> stopCalls = [];
 
   /// `PUT /api/player/volume` calls (per-output volume), with their query
-  /// params — used to prove a disabled slider commits nothing (issue #19).
+  /// params — a selected row's slider drag commits exactly one (issue
+  /// #112's hidden-shape contract).
   final List<Map<String, dynamic>> volumeCalls = [];
   String? failPutPath;
   bool rejectNextPin = false;
@@ -209,34 +211,40 @@ void main() {
   });
 
   group('R-09 rendering (C1 shape, type display)', () {
-    testWidgets('all outputs render: name, type as-is, selected, volume', (
-      tester,
-    ) async {
-      await tester.runAsync(wireUp);
-      await pumpScreen(tester);
-      await tester.pump();
-      expect(tester.takeException(), isNull);
+    testWidgets(
+      'all outputs render: name, type as-is, selected; volume label for '
+      'selected rows only (issue #112)',
+      (tester) async {
+        await tester.runAsync(wireUp);
+        await pumpScreen(tester);
+        await tester.pump();
+        expect(tester.takeException(), isNull);
 
-      for (final name in ['Alpha', 'Beta', 'Gamma']) {
-        expect(find.text(name), findsOneWidget);
-      }
-      // Type strings verbatim — incl. an unknown type (display-only,
-      // no icon, no parsing).
-      expect(find.text('Chromecast'), findsOneWidget);
-      expect(find.text('AirPlay 1'), findsOneWidget);
-      expect(find.text('Pulseaudio 12'), findsOneWidget);
-      expect(find.text('50'), findsOneWidget);
-      expect(find.text('60'), findsOneWidget);
-      expect(find.text('70'), findsOneWidget);
+        for (final name in ['Alpha', 'Beta', 'Gamma']) {
+          expect(find.text(name), findsOneWidget);
+        }
+        // Type strings verbatim — incl. an unknown type (display-only,
+        // no icon, no parsing).
+        expect(find.text('Chromecast'), findsOneWidget);
+        expect(find.text('AirPlay 1'), findsOneWidget);
+        expect(find.text('Pulseaudio 12'), findsOneWidget);
+        // Volume labels render for SELECTED rows only (issue #112): Alpha
+        // (selected) shows '50'; Beta/Gamma (unselected) show none.
+        expect(find.text('50'), findsOneWidget);
+        expect(find.text('60'), findsNothing);
+        expect(find.text('70'), findsNothing);
 
-      final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox)).toList();
-      expect(boxes, hasLength(3));
-      expect(boxes[0].value, isTrue, reason: 'Alpha selected');
-      expect(boxes[1].value, isFalse);
-      expect(boxes[2].value, isFalse);
-      // The protected output carries the lock marker.
-      expect(find.byIcon(Icons.lock_outline), findsOneWidget);
-    });
+        final boxes = tester
+            .widgetList<Checkbox>(find.byType(Checkbox))
+            .toList();
+        expect(boxes, hasLength(3));
+        expect(boxes[0].value, isTrue, reason: 'Alpha selected');
+        expect(boxes[1].value, isFalse);
+        expect(boxes[2].value, isFalse);
+        // The protected output carries the lock marker.
+        expect(find.byIcon(Icons.lock_outline), findsOneWidget);
+      },
+    );
 
     testWidgets('empty server → empty state, not a blank list', (tester) async {
       await tester.runAsync(() async {
@@ -340,12 +348,16 @@ void main() {
     });
   });
 
-  // Issue #20 scoped unit 004's unconditional playing confirm to the
-  // ENABLE path (the web UI guards nothing on deselects that leave outputs
-  // selected; the last-output case has its own confirm below).
-  group('playing guard on enabling (unit 004, user decision 2026-10-22)', () {
+  // Issue #112 (user decision 2026-12-11, superseding the 2026-10-22
+  // playing-guard decision): enabling an output applies immediately in
+  // any player state — no confirmation dialog. The PIN dialog for
+  // protected outputs stays (authentication, not a guard). The paused
+  // path needs no dedicated test here: the `R-09 selection` group above
+  // covers it, and the playing cases below pin the guard's absence.
+  group('R-09 enabling is unguarded (issue #112)', () {
     testWidgets(
-      'playing: guard dialog before the change; cancel → server untouched',
+      'playing: enable applies immediately — no dialog, one /outputs/set '
+      'with the full list',
       (tester) async {
         await tester.runAsync(() async {
           await wireUp();
@@ -358,76 +370,49 @@ void main() {
 
         await tester.tap(find.byType(Checkbox).at(2)); // Gamma on
         await tester.pumpAndSettle();
-        expect(find.text('Server is playing'), findsOneWidget);
-        expect(
-          find.text(
-            'Moving outputs redirects live audio to the selected outputs. '
-            'Continue?',
-          ),
-          findsOneWidget,
-        );
 
-        await tester.tap(find.text('Cancel'));
-        await tester.pumpAndSettle();
-        expect(fx.setCalls, isEmpty, reason: 'cancel = no request');
+        expect(find.text('Server is playing'), findsNothing);
+        expect(fx.setCalls, hasLength(1));
+        expect(fx.setCalls.single, ['a', 'c'], reason: 'full id list');
+        expect(fx.perOutputBodies, isEmpty);
+        expect(
+          tester.widgetList<Checkbox>(find.byType(Checkbox)).toList()[2].value,
+          isTrue,
+        );
       },
     );
 
-    testWidgets('playing: continue proceeds to the single /outputs/set', (
-      tester,
-    ) async {
-      await tester.runAsync(() async {
-        await wireUp();
-        fx.state = 'play';
-        channels.single.serverSend('{"notify":["player"]}');
-        await Future<void>.delayed(const Duration(milliseconds: 60));
-      });
-      await pumpScreen(tester);
-      await tester.pump();
-
-      await tester.tap(find.byType(Checkbox).at(2)); // Gamma on
-      await tester.pumpAndSettle();
-      expect(find.text('Server is playing'), findsOneWidget);
-
-      await tester.tap(find.text('Continue'));
-      await tester.pumpAndSettle();
-      expect(fx.setCalls, hasLength(1));
-      expect(fx.setCalls.single, ['a', 'c']);
-    });
-
-    testWidgets('paused: no guard dialog, direct toggle', (tester) async {
-      await tester.runAsync(wireUp); // fixture default: pause
-      await pumpScreen(tester);
-      await tester.pump();
-
-      await tester.tap(find.byType(Checkbox).at(2));
-      await tester.pumpAndSettle();
-      expect(find.text('Server is playing'), findsNothing);
-      expect(fx.setCalls, hasLength(1));
-    });
-
     testWidgets(
-      'stale cache (server plays, app never told): refetch forces the dialog '
-      '(2026-10-23 C3 regression)',
+      'playing + protected: PIN dialog precedes the enable; no playing '
+      'confirm anywhere',
       (tester) async {
-        await tester.runAsync(wireUp); // cache: pause
-        // The server started playing without the app learning of it (no WS
-        // event, no app action) — exactly the stale state observed on the
-        // long-lived C3 instance. The enabling guard must refetch, not
-        // trust the cached 'pause'.
         await tester.runAsync(() async {
+          await wireUp();
           fx.state = 'play';
+          channels.single.serverSend('{"notify":["player"]}');
+          await Future<void>.delayed(const Duration(milliseconds: 60));
         });
         await pumpScreen(tester);
         await tester.pump();
 
-        await tester.tap(find.byType(Checkbox).at(2)); // Gamma on
+        await tester.tap(find.byType(Checkbox).at(1)); // Beta on (protected)
         await tester.pumpAndSettle();
-        expect(find.text('Server is playing'), findsOneWidget);
+        expect(find.text('Server is playing'), findsNothing);
+        expect(find.text('PIN for Beta'), findsOneWidget);
 
-        await tester.tap(find.text('Cancel'));
+        await tester.enterText(find.byType(TextField), '1234');
+        // One frame so the onChanged-driven rebuild (Unlock enables)
+        // lands before the tap.
+        await tester.pump();
+        await tester.tap(find.text('Unlock'));
         await tester.pumpAndSettle();
-        expect(fx.setCalls, isEmpty, reason: 'cancel = no request');
+
+        expect(fx.setCalls, isEmpty, reason: 'PIN path never uses /set');
+        expect(fx.perOutputBodies.single, {'selected': true, 'pin': '1234'});
+        expect(
+          tester.widgetList<Checkbox>(find.byType(Checkbox)).toList()[1].value,
+          isTrue,
+        );
       },
     );
   });
@@ -604,56 +589,50 @@ void main() {
     );
   });
 
-  // R-09 (issue #19, REQUIREMENTS R-09 acceptance "volume control rendered
-  // disabled (but visible) for every output where selected == false … and
-  // enablement follows the live `outputs` websocket update"): an unselected
-  // output receives no audio, so OwnTone's own web UI greys its volume
-  // control out. The enablement source must be the slice's `selected` (which
-  // refetches on every WS `outputs` event), not just the initial fetch.
-  group('R-09 volume control disabled for unselected outputs (issue #19)', () {
+  // R-09 (issue #112, superseding issue #19's disabled-but-visible shape):
+  // an unselected output receives no audio, so its volume UI — slider and
+  // numeric label — is not rendered at all. Presence follows the slice's
+  // `selected`, which refetches on every WS `outputs` event, so a
+  // server-side selection change adds/removes the volume UI in place.
+  group('R-09 volume UI hidden for unselected outputs (issue #112, '
+      'supersedes #19)', () {
     List<Slider> sliders(WidgetTester tester) =>
         tester.widgetList<Slider>(find.byType(Slider)).toList();
 
-    testWidgets('unselected rows: slider visible but inert; selected live', (
+    testWidgets(
+      'unselected rows render no slider and no numeric label; selected '
+      'row keeps a live slider',
+      (tester) async {
+        await tester.runAsync(wireUp);
+        await pumpScreen(tester);
+        await tester.pump();
+
+        // Exactly one slider: Alpha's (the selected one), value intact.
+        final s = sliders(tester);
+        expect(s, hasLength(1));
+        expect(s[0].value, 50.0);
+        expect(s[0].onChanged, isNotNull, reason: 'Alpha selected → live');
+        expect(s[0].onChangeEnd, isNotNull);
+
+        // Beta/Gamma (unselected): no numeric labels either.
+        expect(find.text('60'), findsNothing);
+        expect(find.text('70'), findsNothing);
+
+        // The live slider commits on release (harness sanity check).
+        await tester.drag(find.byType(Slider).at(0), const Offset(-80, 0));
+        await tester.pumpAndSettle();
+        expect(fx.volumeCalls, hasLength(1));
+        expect(fx.volumeCalls.single['output_id'], 'a');
+      },
+    );
+
+    testWidgets('a WS outputs update moves the volume UI in place', (
       tester,
     ) async {
       await tester.runAsync(wireUp);
       await pumpScreen(tester);
       await tester.pump();
-
-      // Visible: one slider per output, value preserved.
-      final s = sliders(tester);
-      expect(s, hasLength(3));
-      expect(s[0].value, 50.0);
-      expect(s[1].value, 60.0);
-      expect(s[2].value, 70.0);
-
-      // Enabled state tracks `selected` (Alpha selected, Beta/Gamma not).
-      expect(s[0].onChanged, isNotNull, reason: 'Alpha selected');
-      expect(s[0].onChangeEnd, isNotNull);
-      expect(s[1].onChanged, isNull, reason: 'Beta unselected → inert');
-      expect(s[1].onChangeEnd, isNull);
-      expect(s[2].onChanged, isNull, reason: 'Gamma unselected → inert');
-      expect(s[2].onChangeEnd, isNull);
-
-      // Behaviour, not just the callback field: dragging the inert slider
-      // commits nothing; the live one does (harness sanity check).
-      await tester.drag(find.byType(Slider).at(2), const Offset(80, 0));
-      await tester.pumpAndSettle();
-      expect(fx.volumeCalls, isEmpty, reason: 'unselected drag must be inert');
-
-      await tester.drag(find.byType(Slider).at(0), const Offset(-80, 0));
-      await tester.pumpAndSettle();
-      expect(fx.volumeCalls, hasLength(1), reason: 'selected drag commits');
-      expect(fx.volumeCalls.single['output_id'], 'a');
-    });
-
-    testWidgets('a WS outputs update flips the sliders live', (tester) async {
-      await tester.runAsync(wireUp);
-      await pumpScreen(tester);
-      await tester.pump();
-      expect(sliders(tester)[0].onChanged, isNotNull);
-      expect(sliders(tester)[2].onChanged, isNull);
+      expect(sliders(tester), hasLength(1)); // Alpha only
 
       // Server-side selection change (Alpha off, Gamma on) announced over
       // the websocket — no app action, no relaunch.
@@ -667,31 +646,54 @@ void main() {
       await tester.pump();
 
       final flipped = sliders(tester);
-      expect(
-        flipped[0].onChanged,
-        isNull,
-        reason: 'Alpha unselected over WS → slider inert',
-      );
-      expect(
-        flipped[0].onChangeEnd,
-        isNull,
-        reason: 'onChangeEnd must follow onChanged (disabled-but-visible)',
-      );
-      expect(
-        flipped[2].onChanged,
-        isNotNull,
-        reason: 'Gamma selected over WS → slider live',
-      );
-      expect(flipped[2].onChangeEnd, isNotNull);
-      // Still visible, values intact.
-      expect(flipped[1].value, 60.0);
-      expect(flipped[2].value, 70.0);
+      expect(flipped, hasLength(1), reason: 'Alpha out, Gamma in');
+      expect(flipped[0].value, 70.0);
+      expect(flipped[0].onChanged, isNotNull);
+      expect(flipped[0].onChangeEnd, isNotNull);
+      expect(find.text('50'), findsNothing, reason: 'Alpha label gone');
+      expect(find.text('70'), findsOneWidget, reason: 'Gamma label in');
 
-      // And the now-live slider really writes.
-      await tester.drag(find.byType(Slider).at(2), const Offset(-80, 0));
+      // And the now-visible slider really writes.
+      await tester.drag(find.byType(Slider).at(0), const Offset(-80, 0));
       await tester.pumpAndSettle();
       expect(fx.volumeCalls, hasLength(1));
       expect(fx.volumeCalls.single['output_id'], 'c');
     });
+
+    testWidgets(
+      'row semantics: the volume clause only rides on selected rows',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        await tester.runAsync(wireUp);
+        await pumpScreen(tester);
+        await tester.pump();
+
+        // The container node's label is the explicit label + the merged
+        // child texts, so match unanchored substrings. The contract: the
+        // selected row's label carries the volume clause; the unselected
+        // rows' labels carry no volume clause — exactly one node in the
+        // whole tree matches 'volume' (Alpha's).
+        expect(
+          find.bySemanticsLabel(
+            RegExp('Alpha, Chromecast, selected, volume 50'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(RegExp('Beta, AirPlay 1, not selected')),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(RegExp('Gamma, Pulseaudio 12, not selected')),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(RegExp('volume')),
+          findsOneWidget,
+          reason: 'the volume clause rides on the selected row only',
+        );
+        handle.dispose();
+      },
+    );
   });
 }
