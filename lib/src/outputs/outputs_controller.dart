@@ -150,8 +150,9 @@ class OutputsController extends ChangeNotifier {
 
   /// Toggles [id]'s membership in the selected set with exactly one
   /// `PUT /api/outputs/set` carrying the full new id list (R-09: not N
-  /// per-output toggles). The playing-guard confirmation lives in the UI,
-  /// not here.
+  /// per-output toggles). Enabling is unguarded (issue #112, user decision
+  /// 2026-12-11): no confirmation lives here or in the UI; the
+  /// last-deselect confirm + stop are UI-side (issue #20).
   Future<bool> toggle(String id) {
     final ids = selectedIdsAfterToggle(_outputs, id);
     return _action(

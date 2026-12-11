@@ -14,10 +14,15 @@ import 'mini_player.dart';
 /// R-09 outputs / speakers screen (unit 004, SCREENS.md "Outputs").
 ///
 /// One checkbox per output; a tap toggles membership with exactly one
-/// `PUT /api/outputs/set` carrying the full selected-id list. Enabling a
-/// protected output goes through the PIN dialog first. Per-output volume
-/// sliders commit one `PUT /api/player/volume?output_id=…` on release
-/// (drag-state pattern, spike Finding 14).
+/// `PUT /api/outputs/set` carrying the full selected-id list. Enabling is
+/// unguarded (issue #112, user decision 2026-12-11 — no playing confirm);
+/// enabling a protected output goes through the PIN dialog first
+/// (authentication, not a guard). Volume UI (numeric label + slider)
+/// renders on SELECTED rows only — an unselected output gets no audio, so
+/// it shows no volume (issue #112, superseding #19's disabled-but-visible
+/// shape); rendered sliders commit one
+/// `PUT /api/player/volume?output_id=…` on release (drag-state pattern,
+/// spike Finding 14).
 class OutputsScreen extends StatefulWidget {
   const OutputsScreen({super.key});
 
@@ -67,49 +72,6 @@ class _OutputsScreenState extends State<OutputsScreen> {
     super.dispose();
   }
 
-  /// The enable-side guardrail (unit 004): while the server plays, enabling
-  /// an output redirects/duplicates live audio onto it — confirm before
-  /// proceeding. Paused/stopped: no dialog. Issue #20 moved the DESELECT
-  /// paths out of here: multi-deselect is silent (see [_onCheckbox]) and
-  /// the last-output deselect has its own confirm (see
-  /// [_lastDeselectFlow]).
-  Future<void> _withPlayingGuard(
-    Future<void> Function() action,
-    PlayerController player,
-  ) async {
-    // The decision must not rest on the cached slice (see refreshState):
-    // refetch, and only fall back to the cache when the refetch is
-    // impossible (disconnected / never loaded).
-    final fresh = await player.refreshState();
-    if (fresh?.isPlaying != true) {
-      await action();
-      return;
-    }
-    if (!mounted) return;
-    final proceed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Server is playing'),
-        content: const Text(
-          'Moving outputs redirects live audio to the selected outputs. '
-          'Continue?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Continue'),
-          ),
-        ],
-      ),
-    );
-    if (proceed != true || !mounted) return;
-    await action();
-  }
-
   void _onCheckbox(
     Output o,
     OutputsController outputs,
@@ -123,26 +85,30 @@ class _OutputsScreenState extends State<OutputsScreen> {
       } else {
         // One of SEVERAL selected outputs (issue #20): silent, even while
         // playing — audio simply continues on the remaining outputs, so
-        // there is nothing to warn about. Do not route this back through
-        // [_withPlayingGuard]: the unconditional playing confirm on every
-        // deselect was the defect (OwnTone's own web UI confirms nothing
-        // here).
+        // there is nothing to warn about (OwnTone's own web UI confirms
+        // nothing on toggles). Enabling is likewise unguarded (issue
+        // #112): the old playing confirm is gone in both directions.
         unawaited(outputs.toggle(o.id));
       }
       return;
     }
-    final needPin = o.hasPassword || o.needsAuthKey;
-    unawaited(
-      _withPlayingGuard(() async {
-        if (needPin) {
-          final pin = await _pinDialog(o);
-          if (pin == null || pin.isEmpty) return;
-          await outputs.enableWithPin(o.id, pin);
-        } else {
-          await outputs.toggle(o.id);
-        }
-      }, player),
-    );
+    // Enabling applies immediately in any player state — no playing guard
+    // (issue #112, user decision 2026-12-11, superseding the 2026-10-22
+    // decision). A protected output still prompts for its PIN first: that
+    // is authentication, not a guard.
+    if (o.hasPassword || o.needsAuthKey) {
+      unawaited(_enableProtected(o, outputs));
+    } else {
+      unawaited(outputs.toggle(o.id));
+    }
+  }
+
+  /// PIN dialog → [OutputsController.enableWithPin]; a cancelled or empty
+  /// PIN enables nothing (the output stays disabled).
+  Future<void> _enableProtected(Output o, OutputsController outputs) async {
+    final pin = await _pinDialog(o);
+    if (pin == null || pin.isEmpty) return;
+    await outputs.enableWithPin(o.id, pin);
   }
 
   /// Issue #20: deselecting the only selected output silences the server,
@@ -304,10 +270,13 @@ class _OutputRow extends StatelessWidget {
 
     return Semantics(
       container: true,
-      label:
-          '${output.name}, ${output.type}, '
-          '${output.selected ? 'selected' : 'not selected'}, '
-          'volume ${output.volume ?? 0}',
+      // The volume clause rides on selected rows only (issue #112): an
+      // unselected output renders no volume UI, so its label carries no
+      // volume clause either.
+      label: output.selected
+          ? '${output.name}, ${output.type}, selected, '
+                'volume ${output.volume ?? 0}'
+          : '${output.name}, ${output.type}, not selected',
       child: Container(
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerLow,
@@ -349,35 +318,36 @@ class _OutputRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                SizedBox(
-                  width: 36,
-                  child: Text(
-                    '${(output.volume ?? 0).toInt()}',
-                    textAlign: TextAlign.end,
-                    style: theme.textTheme.labelMedium,
+                // R-09 (issue #112, superseding #19): an unselected output
+                // gets no audio, so its volume is not rendered at all —
+                // neither the label nor the slider. `output.selected`
+                // comes from the slice, which refetches on every
+                // `outputs`/`volume` WS event, so a server-side selection
+                // change adds/removes the volume UI in place.
+                if (output.selected)
+                  SizedBox(
+                    width: 36,
+                    child: Text(
+                      '${(output.volume ?? 0).toInt()}',
+                      textAlign: TextAlign.end,
+                      style: theme.textTheme.labelMedium,
+                    ),
                   ),
-                ),
               ],
             ),
-            // R-09 (issue #19): an unselected output gets no audio, so its
-            // volume control is meaningless — OwnTone's own web UI renders it
-            // disabled-but-visible. `output.selected` comes from the slice,
-            // which refetches on every `outputs`/`volume` WS event, so a
-            // server-side selection change flips this in place without a
-            // rebuild from scratch. Do not "simplify" back to `enabled`
-            // alone: that re-enables sliders that cannot affect the server's
-            // audible mix (the widget test pins it).
-            Slider(
-              min: 0,
-              max: 100,
-              value: volume,
-              onChanged: enabled && output.selected
-                  ? (v) => onVolumeChange(output, v)
-                  : null,
-              onChangeEnd: enabled && output.selected
-                  ? (v) => onVolumeRelease(output, v)
-                  : null,
-            ),
+            // Rendered only for selected rows, so the callbacks gate on
+            // `enabled` alone — an unselected output never has a slider
+            // here (issue #112's hidden shape; the #19-era
+            // disabled-but-visible slider is gone — do not re-add it, the
+            // widget test pins the hidden shape).
+            if (output.selected)
+              Slider(
+                min: 0,
+                max: 100,
+                value: volume,
+                onChanged: enabled ? (v) => onVolumeChange(output, v) : null,
+                onChangeEnd: enabled ? (v) => onVolumeRelease(output, v) : null,
+              ),
           ],
         ),
       ),
