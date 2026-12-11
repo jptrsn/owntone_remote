@@ -47,6 +47,11 @@ class OwntoneRemotePlugin :
         // own object because MainActivity's onKeyDown hooks it directly
         // rather than through a listener interface the embedding API offers.
         VolumeKeys.attach(messenger)
+        // Issue #108 (honest-card rule): the media-notification guard —
+        // clears the tray card while disconnected (stopForeground REMOVE
+        // via the audio_service bridge; direct-cancel fallback for already
+        // detached records).
+        MediaNotificationGuard.attach(messenger, binding.applicationContext)
         // Call-state listening needs READ_PHONE_STATE (runtime), so it is
         // deferred until the permission is granted (see
         // ensureCallListening, called from the permission flow).
@@ -164,6 +169,7 @@ class OwntoneRemotePlugin :
         // process cannot route a rocker press to the server even if Dart
         // still held a stale handler reference.
         VolumeKeys.detach()
+        MediaNotificationGuard.detach()
     }
 
     private val permissionResultListener =

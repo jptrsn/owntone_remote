@@ -91,6 +91,11 @@ Future<void> main() async {
       _audioStarted = true;
       unawaited(_initAudio(player, store));
     }
+    // Issue #108: the honest-card lifecycle — clear the tray card while
+    // disconnected, wake-restore on reconnect. Null before audio init: the
+    // first connect push is skipped by construction (the init is unawaited,
+    // so the handler does not exist yet), which keeps the boot wake single.
+    _audioHandler?.setConnected(conn.isConnected);
   });
 
   // R-01: auto-connect on launch when a server is configured.
