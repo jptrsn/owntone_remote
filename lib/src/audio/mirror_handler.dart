@@ -131,8 +131,9 @@ AndroidVolumeDirection? volumeDirectionForName(String name) => switch (name) {
 // every app state on the belief that `fixed` hid the slider — but
 // audio_service 0.18.19's Android side calls
 // `MediaSessionCompat.setPlaybackToRemote(volumeProvider)` for *any* remote
-// playback info, `fixed` included (`AudioService.setPlaybackInfo`,
-// AudioService.java:573-596, the else-branch is unconditional). That call is
+// playback info, `fixed` included: the `else if (PLAYBACK_TYPE_REMOTE)`
+// block of `AudioService.setPlaybackInfo` (AudioService.java:573-596)
+// reaches that call for every volumeControlType. That call is
 // exactly what makes SystemUI treat the session as a Cast-like remote device:
 // the volume panel renders a device row with its own volume slider — which
 // opens on any volume-change event, e.g. this app stepping the server volume
@@ -144,10 +145,10 @@ AndroidVolumeDirection? volumeDirectionForName(String name) => switch (name) {
 // Publishing nothing keeps the session *local* for its whole life: no device
 // row, no slider, and Android never routes the hardware volume keys to the
 // session in any app state. The rocker→server mapping stays app-local and
-// foreground-only: the Activity's `onKeyDown` hook → the volume-key channel →
-// [MirrorAudioHandler.handleVolumeKey]. The handler likewise does NOT
-// override `androidSetRemoteVolume` / `androidAdjustRemoteVolume`: with no
-// volume provider the platform has no path to those methods, and the
+// foreground-only: the Activity's `onKeyDown` hook → the volume-key
+// channel → [MirrorAudioHandler.handleVolumeKey]. The handler likewise
+// does NOT override `androidSetRemoteVolume` / `androidAdjustRemoteVolume`:
+// with no volume provider the platform has no path to those methods, and the
 // inherited no-op defaults are the safe behaviour if a future audio_service
 // version ever re-advertised a provider — a platform volume call must never
 // move the server in any app state; only the in-app slider and the
@@ -239,9 +240,9 @@ class MirrorAudioHandler extends BaseAudioHandler {
   /// `AppLifecycleState.resumed`.
   ///
   /// Since issue #84 this gates the *foreground key path* only: the media
-  /// session publishes no volume control in any state (no `androidPlaybackInfo`
-  /// at all — see the note at the top of this file), so the session itself can
-  /// never receive a volume key.
+  /// session publishes no volume control in any state (no
+  /// `androidPlaybackInfo` at all — see the note at the top of this file), so
+  /// the session itself can never receive a volume key.
   bool _appForeground = false;
 
   /// Issue #108: whether the server is currently reachable. Defaults to

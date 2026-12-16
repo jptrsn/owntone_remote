@@ -4653,10 +4653,11 @@ slider inert, which is the reported "visible but does nothing" symptom.
   R-06 (mechanism + the dumpsys acceptance row), `docs/PLAN.md` D20,
   `docs/ARCHITECTURE.md` volume bullet.
 
-**Gates (host, clean `develop` @ `f2a8f01`, worktree uncommitted):**
-`flutter analyze` 0 issues · `dart format` 0 changed (132 files) ·
-`flutter test --exclude-tags live` **735/735** (737 − 2 removed tests) ·
-`flutter build apk --debug` OK.
+**Gates (host, clean `develop` @ `f2a8f01`; committed as PR #117):**
+`flutter analyze` 0 issues · `dart format` 0 changed (123 files on the
+CI checkout — a local worktree count of 132 includes untracked review
+scratch under `build/`) · `flutter test --exclude-tags live` **735/735**
+(737 − 5 removed + 3 added) · `flutter build apk --debug` OK.
 
 **Device/server posture:** **Pixel 6 NOT CONNECTED** — the on-device
 verification row is BLOCKED-PENDING-HOST-VERIFICATION: (1) confirm the
