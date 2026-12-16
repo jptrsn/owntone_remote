@@ -74,10 +74,12 @@ while the app is in the foreground** (D20, user decision 2026-10-22),
 and since issue #84 it does so through an **app-local foreground key
 path**: the Activity's `onKeyDown` forwards the volume keys over the
 `owntone_remote/volume_keys` channel and the app issues `?step=` itself.
-The media session is **never** the mechanism — it is published with
-`fixed` volume control in every app state, so SystemUI's media tile /
-output row renders no volume slider for the server volume and Android
-never routes the rocker to the session.
+The media session is **never** the mechanism — it publishes **no**
+`androidPlaybackInfo` (no remote volume control) in any app state: any
+`RemoteAndroidPlaybackInfo`, `fixed` included, makes audio_service call
+`MediaSessionCompat.setPlaybackToRemote` on the platform side, which is
+what made SystemUI render the Cast-style device row + volume slider even
+under #84's `fixed` type (cast-UI follow-up to #84).
 When the app is backgrounded, the phone's volume keys perform their
 normal function and the app must **not** control the server's volume —
 including while the server is playing, and including a process restarted
@@ -94,10 +96,12 @@ by the audio service with no UI.
    screen-off with the server stopped, volume held 36; and supervised
    with the server `play` — rocker up *and* down, volume held 36;
    re-verify against the #84 key path on the next host pass);
-- `dumpsys media_session` shows this app's session volume
-  type/control type never `ABSOLUTE` in any app state, and the media
-  tile / output row shows no volume slider while transport + progress
-  remain (#84 — host pass);
+- the session advertises no remote volume control in any app state
+  (`dumpsys media_session` shows local playback, no volume provider),
+  and the volume panel / media tile render no device row or volume
+  slider while transport + progress remain (#84's `fixed` still
+  rendered the Cast-style row — the no-publication fix is the one that
+  removes it; host pass);
 - volume WS events keep slider and notification in sync.
 
 ### R-07 Persistent notification — P0

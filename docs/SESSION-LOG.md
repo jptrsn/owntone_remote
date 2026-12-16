@@ -4600,3 +4600,79 @@ observed; "no dialog while playing" + row-semantics rows WITHHELD on
 device with named substitute test proofs); the runtime surface outside
 both deltas is unchanged since dv-003/004 — same policy as
 0.2.0/0.3.0/0.3.1.
+
+## 2026-12-16 — cast volume control removed: the session publishes no remote volume control at all (host session)
+
+**User report:** the "cast" volume control from the initial release
+(pre-#84 `absolute` shape) still (a) opens when the app changes an output
+level, and (b) stays visible while the app is not in the foreground —
+with a slider that does nothing to the volume. Request: remove the cast
+volume control entirely.
+
+**Root cause (verified against the pinned audio_service 0.18.19 source):**
+#84's `fixed` type did not remove the platform's remote-device marking.
+`MirrorAudioHandler._publishPlaybackInfo` published
+`RemoteAndroidPlaybackInfo(volumeControlType: fixed)` on every sync, and
+the package's Android side calls
+`MediaSessionCompat.setPlaybackToRemote(volumeProvider)` for *any* remote
+playback info, `fixed` included — the REMOTE branch of
+`AudioService.setPlaybackInfo` is unconditional
+(`AudioService.java:573-596`). `setPlaybackToRemote` is exactly what makes
+SystemUI treat the session as a Cast-like remote device: the volume panel
+renders a device row with its own slider (opened by any volume-change
+event — e.g. this app stepping the server volume from the Outputs
+slider), and the row persists while backgrounded. `fixed` only made the
+slider inert, which is the reported "visible but does nothing" symptom.
+
+**Fix (host session, user-directed):**
+- `lib/src/audio/mirror_handler.dart`: the mirror now publishes **no**
+  `androidPlaybackInfo` at all — the session stays *local* for its whole
+  life, so the platform never marks it remote: no device row, no slider,
+  no rocker routing to the session in any app state. Removed
+  `sessionVolumeControlType`, `_publishPlaybackInfo` (and its `_sync`
+  call), and the `androidSetRemoteVolume` / `androidAdjustRemoteVolume`
+  overrides (with no volume provider the platform has no path to them;
+  the inherited no-op defaults are the safe behaviour — the #84-era
+  `androidAdjustRemoteVolume` override moved the server while
+  foregrounded and went with the provider). Top-of-file comment now
+  carries the full why (audio_service line refs included) so the
+  publication does not creep back.
+- The app-local foreground rocker path is untouched (R-06/D20/R-14):
+  `MainActivity.onKeyDown` → `owntone_remote/volume_keys` →
+  `handleVolumeKey` → `stepVolume`; backgrounded-inert rule unchanged.
+- `test/rocker_foreground_test.dart`: "session volume surface" group
+  rewritten to the new invariant — ZERO publishes across fresh launch /
+  wake / foregrounded / backgrounded (a probe subscribed before
+  `start()`), the stream stays un-seeded across a volume change, and the
+  remote-volume entry points are inert inherited no-ops in every app
+  state (re-adding a server-moving override reddens this); the old
+  second-layer override test (which pinned the override stepping the
+  server at 75→80 in the foreground) is gone with the surface; the
+  service-only-restart test now asserts the un-seeded stream.
+- Docs updated to the no-publication contract: `docs/REQUIREMENTS.md`
+  R-06 (mechanism + the dumpsys acceptance row), `docs/PLAN.md` D20,
+  `docs/ARCHITECTURE.md` volume bullet.
+
+**Gates (host, clean `develop` @ `f2a8f01`, worktree uncommitted):**
+`flutter analyze` 0 issues · `dart format` 0 changed (132 files) ·
+`flutter test --exclude-tags live` **735/735** (737 − 2 removed tests) ·
+`flutter build apk --debug` OK.
+
+**Device/server posture:** **Pixel 6 NOT CONNECTED** — the on-device
+verification row is BLOCKED-PENDING-HOST-VERIFICATION: (1) confirm the
+server `pause` first — at session start `GET /api/player` read
+**`state: play`** (the user's own listening session; left untouched, and
+must be confirmed before the pass); (2) install the debug APK (the
+installed 0.3.2 is release-key-signed, so one uninstall/reinstall is
+required — the app's stored server config is lost; mDNS auto-discovery
+should offer one-tap re-pairing); (3) launch → auto-connect, then
+`dumpsys media_session` must show this app's session as local playback
+with no volume provider (old build showed remote/fixed), and the volume
+panel (opened via the volume key with the app backgrounded / screen off)
+must render no device row / no slider — screencap as evidence, since
+uiautomator's a11y bridge is dead on the Pixel 6 (AGENTS note).
+Substitute proof already in hand: the zero-publication unit tests + the
+pinned audio_service source (the `setPlaybackToRemote` call is
+unconditional on the remote branch). Zero server calls this session
+beyond that one read-only `GET /api/player`; no playback triggered.
+

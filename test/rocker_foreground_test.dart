@@ -50,15 +50,17 @@ class VolumeServer {
   }
 }
 
-/// R-06 / D20, reworked by issue #84: the media session never exposes a volume
-/// control — it is published `fixed` in every app state, so SystemUI's media
-/// tile / output row renders no server-volume slider and Android never routes
-/// the hardware rocker to `androidAdjustRemoteVolume`. The rocker reaches the
-/// server through an app-local foreground path instead: the Activity's
-/// `onKeyDown` hook forwards over `owntone_remote/volume_keys`, and the
-/// handler steps the server via [PlayerController.stepVolume] — but only while
-/// the app is resumed. Backgrounded, screen-off, or restarted by the audio
-/// service with no UI, a key must never touch the server volume.
+/// R-06 / D20, reworked by issue #84 and the cast-UI follow-up: the media
+/// session publishes **no** `androidPlaybackInfo` in any app state, so the
+/// platform never calls `MediaSessionCompat.setPlaybackToRemote` — which is
+/// what made SystemUI render the Cast-style device row + volume slider even
+/// under #84's `fixed` type — and never routes the hardware rocker to the
+/// session. The rocker reaches the server through an app-local foreground
+/// path instead: the Activity's `onKeyDown` hook forwards over
+/// `owntone_remote/volume_keys`, and the handler steps the server via
+/// [PlayerController.stepVolume] — but only while the app is resumed.
+/// Backgrounded, screen-off, or restarted by the audio service with no UI, a
+/// key must never touch the server volume.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -157,82 +159,59 @@ void main() {
     await pump();
   }
 
-  group('session volume surface (R-06/D20, #84):', () {
-    test(
-      'every value published on androidPlaybackInfo after start() is '
-      'non-absolute — fresh launch, wake, foregrounded and backgrounded',
-      () async {
-        // A handler of its own, subscribed to *before* start(), so the fresh
-        // launch + one-shot wake publications are captured too.
-        final probe = MirrorAudioHandler(player, settings: store);
-        final emitted = <AndroidPlaybackInfo>[];
-        final sub = probe.androidPlaybackInfo.listen(emitted.add);
+  group('session volume surface (R-06/D20, #84 + cast-UI removal):', () {
+    test('no androidPlaybackInfo is published in any app state — fresh launch, '
+        'wake, foregrounded, backgrounded', () async {
+      // A handler of its own, subscribed to *before* start(), so a fresh
+      // launch + one-shot wake publication would be captured if it ever
+      // came back.
+      final probe = MirrorAudioHandler(player, settings: store);
+      final emitted = <AndroidPlaybackInfo>[];
+      final sub = probe.androidPlaybackInfo.listen(emitted.add);
 
-        await probe.start();
-        await pump();
-        await probe.startVolumeKeys();
-        await pump();
+      await probe.start();
+      await pump();
+      await probe.startVolumeKeys();
+      await pump();
 
-        // Force re-publications across both app states: a player change
-        // drives _sync → _publishPlaybackInfo.
-        probe.setAppForeground(true);
-        await player.setVolume(60);
-        await pump();
-        probe.setAppForeground(false);
-        await player.setVolume(70);
-        await pump();
-        await sub.cancel();
-        await probe.stopVolumeKeys();
+      // Force re-syncs across both app states: a player change drives
+      // _sync (where the old _publishPlaybackInfo used to sit).
+      probe.setAppForeground(true);
+      await player.setVolume(60);
+      await pump();
+      probe.setAppForeground(false);
+      await player.setVolume(70);
+      await pump();
+      await sub.cancel();
+      await probe.stopVolumeKeys();
 
-        expect(emitted, isNotEmpty, reason: 'the session must publish info');
-        for (final info in emitted) {
-          expect(
-            info,
-            isA<RemoteAndroidPlaybackInfo>(),
-            reason: 'the mirror stays a remote provider (transport only)',
-          );
-          final remote = info as RemoteAndroidPlaybackInfo;
-          expect(
-            remote.volumeControlType,
-            isNot(AndroidVolumeControlType.absolute),
-            reason:
-                'absolute is what renders the SystemUI server-volume '
-                'slider and routes the rocker to the session',
-          );
-          expect(remote.volumeControlType, AndroidVolumeControlType.fixed);
-        }
-      },
-    );
+      // The invariant is ZERO publishes, not "non-absolute publishes":
+      // any RemoteAndroidPlaybackInfo reaching the platform makes
+      // audio_service call setPlaybackToRemote (fixed included) and the
+      // Cast-style device row + inert slider comes back with it.
+      expect(emitted, isEmpty);
+    });
 
-    test(
-      'the volumeControlTypeFor absolute/fixed flip is gone — one constant',
-      () {
-        expect(sessionVolumeControlType, AndroidVolumeControlType.fixed);
-      },
-    );
+    test('the handler publishes nothing even across a volume change: the '
+        'androidPlaybackInfo stream stays un-seeded', () async {
+      await goForeground();
+      await player.setVolume(60);
+      await pump();
+      expect(handler.androidPlaybackInfo.hasValue, isFalse);
+    });
 
-    test(
-      'the provider keeps maxVolume 100 and mirrors the server volume',
-      () async {
-        await goForeground();
-        final remote =
-            handler.androidPlaybackInfo.value as RemoteAndroidPlaybackInfo;
-        expect(remote.volumeControlType, AndroidVolumeControlType.fixed);
-        expect(remote.maxVolume, 100);
-        expect(remote.volume, 75);
-      },
-    );
-
-    test('androidSetRemoteVolume never moves the server in any app state '
-        '(nothing renders an absolute slider any more)', () async {
+    test('a remote-volume platform call is an inert inherited no-op in every '
+        'app state (no override may move the server)', () async {
       await goForeground();
       await handler.androidSetRemoteVolume(42);
+      await handler.androidAdjustRemoteVolume(AndroidVolumeDirection.raise);
       expect(volumePuts(), isEmpty);
       expect(server.volume, 75);
 
       handler.setAppForeground(false);
       await pump();
       await handler.androidSetRemoteVolume(42);
+      await handler.androidAdjustRemoteVolume(AndroidVolumeDirection.lower);
       expect(volumePuts(), isEmpty);
       expect(server.volume, 75);
     });
@@ -344,22 +323,6 @@ void main() {
       expect(volumeDirectionForName(''), isNull);
     });
 
-    test(
-      'the session-side override keeps the guards as a second layer',
-      () async {
-        // Foreground flag set but the key path never installed → no server call.
-        handler.setAppForeground(true);
-        await handler.androidAdjustRemoteVolume(AndroidVolumeDirection.raise);
-        expect(volumePuts(), isEmpty);
-        expect(server.volume, 75);
-
-        await handler.startVolumeKeys();
-        await pump();
-        await handler.androidAdjustRemoteVolume(AndroidVolumeDirection.raise);
-        expect(server.volume, 80);
-      },
-    );
-
     // Issue #92 AC-7: the toaster rides the same accept/decline decision
     // as the server step — `volumeStepSeq` is bumped once per ACCEPTED
     // press and not at all for a declined one, so a declined press can
@@ -439,9 +402,13 @@ void main() {
         await pump();
 
         expect(await deliverKey('raise'), isFalse);
-        final remote =
-            restarted.androidPlaybackInfo.value as RemoteAndroidPlaybackInfo;
-        expect(remote.volumeControlType, AndroidVolumeControlType.fixed);
+        expect(
+          restarted.androidPlaybackInfo.hasValue,
+          isFalse,
+          reason:
+              'a service-only restart must not advertise a volume '
+              'control either',
+        );
         expect(volumePuts(), isEmpty);
         expect(server.volume, 75);
         await restarted.stopVolumeKeys();
