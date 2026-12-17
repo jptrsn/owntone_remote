@@ -123,20 +123,36 @@ AndroidVolumeDirection? volumeDirectionForName(String name) => switch (name) {
   _ => null,
 };
 
-/// The session's volume-control type (D20, reworked by issue #84): **always**
-/// `fixed`. The session must never expose a volume control — not foregrounded
-/// and not backgrounded.
-///
-/// `absolute` was what made SystemUI's media tile / output row render a
-/// slider showing the *server* volume, and what routed the hardware rocker to
-/// [MirrorAudioHandler.androidAdjustRemoteVolume]. There is no audio_service
-/// configuration that keeps that mapping while hiding the slider
-/// (`AudioService.setPlaybackInfo` only rebuilds the `VolumeProviderCompat`
-/// when type/maxVolume change), so the rocker→server path is app-local
-/// instead: the Activity's `onKeyDown` hook → the volume-key channel →
-/// [MirrorAudioHandler.handleVolumeKey]. `fixed` takes the session out of
-/// volume-key selection entirely, in every app state.
-const sessionVolumeControlType = AndroidVolumeControlType.fixed;
+// -- the session never advertises a volume control (D20/R-06; #84, then the
+//    cast-UI follow-up) -----------------------------------------------
+//
+// The mirror publishes **no** `androidPlaybackInfo` value at all. The #84
+// shape published `RemoteAndroidPlaybackInfo(volumeControlType: fixed)` in
+// every app state on the belief that `fixed` hid the slider — but
+// audio_service 0.18.19's Android side calls
+// `MediaSessionCompat.setPlaybackToRemote(volumeProvider)` for *any* remote
+// playback info, `fixed` included: the `else if (PLAYBACK_TYPE_REMOTE)`
+// block of `AudioService.setPlaybackInfo` (AudioService.java:573-596)
+// reaches that call for every volumeControlType. That call is
+// exactly what makes SystemUI treat the session as a Cast-like remote device:
+// the volume panel renders a device row with its own volume slider — which
+// opens on any volume-change event, e.g. this app stepping the server volume
+// from the Outputs slider — and the row stays while the app is backgrounded.
+// The slider is inert (`fixed` keeps the system from moving it), which is
+// precisely the reported symptom: a visible cast volume control that does
+// nothing.
+//
+// Publishing nothing keeps the session *local* for its whole life: no device
+// row, no slider, and Android never routes the hardware volume keys to the
+// session in any app state. The rocker→server mapping stays app-local and
+// foreground-only: the Activity's `onKeyDown` hook → the volume-key
+// channel → [MirrorAudioHandler.handleVolumeKey]. The handler likewise
+// does NOT override `androidSetRemoteVolume` / `androidAdjustRemoteVolume`:
+// with no volume provider the platform has no path to those methods, and the
+// inherited no-op defaults are the safe behaviour if a future audio_service
+// version ever re-advertised a provider — a platform volume call must never
+// move the server in any app state; only the in-app slider and the
+// foreground key path may.
 
 /// The #82 `click()` observability line (R-04/R-07): names the arriving
 /// [MediaButton], whether the app is foregrounded, and the playing state the
@@ -177,8 +193,11 @@ PlaybackState playbackStateFor(PlayerState p, {int? positionMs}) =>
 /// audio_service handler that *mirrors* the remote server instead of playing
 /// local audio:
 ///
-///  - `playbackState.playing` / `mediaItem` / `androidPlaybackInfo` are
-///    pushed from [PlayerController].
+///  - `playbackState.playing` / `mediaItem` are pushed from
+///    [PlayerController]. `androidPlaybackInfo` is deliberately never
+///    published (see the note at the top of this file — any remote
+///    playback info makes the platform mark the session as a remote /
+///    Cast-like device and render the cast volume UI).
 ///  - Media-session commands (notification, lockscreen, hardware keys) are
 ///    forwarded to the server via [PlayerController].
 ///
@@ -221,8 +240,9 @@ class MirrorAudioHandler extends BaseAudioHandler {
   /// `AppLifecycleState.resumed`.
   ///
   /// Since issue #84 this gates the *foreground key path* only: the media
-  /// session is published `fixed` in every state, so the session itself can
-  /// never receive a volume key.
+  /// session publishes no volume control in any state (no
+  /// `androidPlaybackInfo` at all — see the note at the top of this file), so
+  /// the session itself can never receive a volume key.
   bool _appForeground = false;
 
   /// Issue #108: whether the server is currently reachable. Defaults to
@@ -234,11 +254,12 @@ class MirrorAudioHandler extends BaseAudioHandler {
   /// Pushed from main() on every app lifecycle transition.
   ///
   /// It used to re-publish the playback info so the session's volume-control
-  /// type could follow the app (`absolute` ↔ `fixed`, the old D20 shape). The
-  /// type is now constant, so instead this gates the foreground key path: the
-  /// Activity-side hook only forwards keys while the app is resumed, which is
-  /// what keeps a backgrounded / screen-off / service-only app from touching
-  /// the server volume at all (R-06).
+  /// type could follow the app (`absolute` ↔ `fixed`, the old D20 shape).
+  /// No playback info is published at all now (see the note at the top of
+  /// this file), so this gates the foreground key path: the Activity-side hook
+  /// only forwards keys while the app is resumed, which is what keeps a
+  /// backgrounded / screen-off / service-only app from touching the server
+  /// volume at all (R-06).
   void setAppForeground(bool foreground) {
     final changed = _appForeground != foreground;
     _appForeground = foreground;
@@ -340,10 +361,10 @@ class MirrorAudioHandler extends BaseAudioHandler {
   /// Kotlin side: `VolumeKeys` (fed by `MainActivity.onKeyDown`/`onKeyUp`/
   /// `onKeyMultiple`). The platform forwards a key only while an Activity is
   /// attached *and* this side has reported the app resumed via
-  /// `startForwarding`, so a backgrounded app never receives one. The
-  /// session's own remote-volume provider is deliberately `fixed`, so Android
-  /// never routes those keys to the media session (see
-  /// [sessionVolumeControlType]).
+  /// `startForwarding`, so a backgrounded app never receives one. The media
+  /// session never advertises a remote-volume provider (it publishes no
+  /// `androidPlaybackInfo` at all — see the note at the top of this file), so
+  /// Android never routes those keys to the session either.
   static const volumeKeyChannel = MethodChannel('owntone_remote/volume_keys');
 
   /// Issue #108 (honest-card rule): the platform side of clearing the media
@@ -520,32 +541,11 @@ class MirrorAudioHandler extends BaseAudioHandler {
     // tick) is what keeps the notification progress honest.
     playbackState.add(playbackStateFor(p));
 
-    _publishPlaybackInfo();
-
     if (p.isPlaying) {
       _startPositionTicker(p);
     } else {
       _stopPositionTicker();
     }
-  }
-
-  /// The session's (always `fixed`) remote playback info. Publishing the type
-  /// as a constant — never `absolute` — is what keeps SystemUI's media tile /
-  /// output row from rendering a volume slider for the *server* volume, and
-  /// keeps the session out of the volume-key selection in every app state
-  /// (issue #84). `volume` still mirrors the server so the provider stays
-  /// consistent with the real state; nothing renders it while the type is
-  /// `fixed`.
-  Future<void> _publishPlaybackInfo() async {
-    final p = _player.player;
-    if (p == null) return;
-    androidPlaybackInfo.add(
-      RemoteAndroidPlaybackInfo(
-        volumeControlType: sessionVolumeControlType,
-        maxVolume: 100,
-        volume: p.volume,
-      ),
-    );
   }
 
   void _startPositionTicker(PlayerState p) {
@@ -678,17 +678,14 @@ class MirrorAudioHandler extends BaseAudioHandler {
         AudioServiceRepeatMode.one => Repeat.single,
       });
 
-  // Volume rocker (D20, R-06): since issue #84 the media session is always
-  // published `fixed`, so Android never routes rocker presses here — the
-  // foreground key path ([handleVolumeKey]) owns that mapping. These overrides
-  // stay as a second layer: if the platform ever does deliver a remote-volume
-  // call (a future audio_service change re-advertising a volume provider, for
-  // instance), it must not move the server while the app is backgrounded, and
-  // must not move it at all for the absolute-index form the UI no longer has.
-  @override
-  Future<void> androidSetRemoteVolume(int volumeIndex) => Future.value();
-
-  @override
-  Future<void> androidAdjustRemoteVolume(AndroidVolumeDirection direction) =>
-      handleVolumeKey(direction).then((_) {});
+  // Remote-volume entry points (D20, R-06): deliberately NOT overridden.
+  // The session publishes no `androidPlaybackInfo`, so the platform never
+  // creates a volume provider and has no path to these methods — the
+  // inherited no-op defaults stand. If a future audio_service version ever
+  // re-advertised a remote volume provider, the rule to restore is the
+  // stricter one: a platform volume call must never move the server in any
+  // app state — only the in-app slider and the foreground key path
+  // ([handleVolumeKey]) may. (The #84-era `androidAdjustRemoteVolume`
+  // override moved the server while foregrounded; it went with the
+  // provider.)
 }
