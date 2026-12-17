@@ -4770,3 +4770,46 @@ this session did its post-work (~20 min). Paused per the user's
 (`PUT /api/player/pause` → 204, `state: pause` verified) and left the
 queue as-is: this session's own mutation (the 6 s window on 224918) had
 already been fully restored before the pass ended.
+
+## 2026-12-17 — v0.3.3 released (GitFlow release line, host session)
+
+**Did:** cut and published **v0.3.3+7** per AGENTS § Branching & CI
+(user request, same session that delivered the fix):
+
+- Preflight: `origin/main` an ancestor of `develop` (v0.3.2 back-merge
+  `23b0240` present); keystore matched the public anchor
+  (`4ec2d77…b66e` == `tools/keystore/checksum.sha256`; release.sh
+  re-verified in preflight); real release delta v0.3.2→develop =
+  **issue #118 (PR #117, squash `50f5193`)** + docs records only —
+  computed via the tree diff `git diff v0.3.2..develop` (compare trees,
+  not logs — the `main..develop` log over-reports under squash merges).
+- `release/v0.3.3` from develop `50f5193`; version trio **on the
+  release branch**: pubspec `0.3.3+7` (versionCode climbs over v0.3.2
+  `+6`), `kAppVersion` mirror (test-asserted),
+  `docs/RELEASE-NOTES.md` updated for 0.3.3 (new changes section;
+  gates line 735/735; signing unchanged since 0.1.1 → no
+  uninstall/reinstall warning).
+- RC PR **#119 → main**: required `gates` passed on BOTH runs
+  (branch-push RC + PR) → squash-merged `c09d126`.
+- `./release.sh` from synced main (confirmation fed
+  non-interactively, user present): gates re-ran, three per-ABI
+  release APKs built (arm64 19M / v7a 17M / x86_64 21M), **all
+  cert-checked against the release key**, SHA256SUMS generated, tag
+  `v0.3.3` pushed, GitHub release published (Latest):
+  https://github.com/jptrsn/owntone_remote/releases/tag/v0.3.3 .
+  **Tag-push gates cross-check GREEN** (run 50081200654 success).
+  Obtainium guidance unchanged (repo + ABI-filter toggle).
+- Post-release **back-merge `main` → develop as a TRUE MERGE** (PR
+  #120, merged `f2a2b43`, NOT squashed — the next release cut's
+  preflight depends on the ancestry; verified
+  `merge-base --is-ancestor origin/main origin/develop` OK, and the
+  merge's tree delta over develop == the version trio only).
+  Precedent: PRs #115/#106.
+
+**Device/server posture:** the release delta (#117) carries its own
+full device record from this session's 2026-12-16 Pixel 6 pass (session
+state LOCAL/no volume provider, panel before/after captures with the
+cast row gone, foreground rocker ±5 both directions, backgrounded-key
+routing event, ~6 s user-authorized playback window with full server
+restore — see the 2026-12-16 device-pass entry). `release.sh` does not
+touch the server; gates exclude the live-tagged tests.
