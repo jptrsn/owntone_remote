@@ -4760,17 +4760,13 @@ nuance); full evidence posted as a PR comment
 with a completion comment (#issuecomment-7791840295). Merge remains the
 user's call.
 
-**Post-pass incident (owntone_sync):** after the pass was complete and
-the app force-stopped (~20:45), the server was found **playing** a
-*different* track (item 224767, progress already 2 min) — started by
-the autonomous `owntone_sync` companion app on the Pixel 6, not by this
-session (my app was not running; the last verified state at pass end
-was the restored 224918 baseline). Paused per the user's
+**Post-pass note (track advanced):** after the pass was complete and
+the app force-stopped, the server was found playing a *different*
+track (item 224767, progress already 2 min, ~20:45) — the player had
+advanced after the pass window. User adjudication 2026-12-17: **not a
+fault** — the previous track finished and the queue advanced while
+this session did its post-work (~20 min). Paused per the user's
 "stop playback once testing is complete" instruction
-(`PUT /api/player/pause` → 204, `state: pause` verified). The current
-track was left at 224767 @ 162246 (paused): this session's own
-mutation (the 6 s window on 224918) had already been restored before
-owntone_sync moved the player, and making a different track current is
-a play-class action (no paused "set current item" endpoint) that
-requires user presence — flagged for the user to reset the queue to
-their taste if the owntone_sync choice is unwanted.
+(`PUT /api/player/pause` → 204, `state: pause` verified) and left the
+queue as-is: this session's own mutation (the 6 s window on 224918) had
+already been fully restored before the pass ended.
