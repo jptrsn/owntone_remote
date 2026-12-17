@@ -1,4 +1,4 @@
-# Release notes — OwnTone Remote 0.3.2
+# Release notes — OwnTone Remote 0.3.3
 
 **Signing:** 0.1.0 was debug-signed; every release since **0.1.1** — including
 this one — uses the project's dedicated release key, so installs from 0.1.1
@@ -6,14 +6,33 @@ or newer update **in place**. Only a device still on 0.1.0 must uninstall
 once and reinstall (Android refuses a certificate change). Your server and
 settings are untouched either way.
 
-Release: built from tag `v0.3.2` by `release.sh` (gates green on this
-commit: analyze 0 issues · format 0 changed · 737/737 tests;
+Release: built from tag `v0.3.3` by `release.sh` (gates green on this
+commit: analyze 0 issues · format 0 changed · 735/735 tests;
 **signed with the dedicated release keystore** — `release.sh` refuses to
 publish debug-signed or foreign-signed APKs; a generated provenance
 header with the build commit and artifact sizes is published above these
 notes). Package `dev.educoder.owntone_remote`,
 minSdk 26, targetSdk 36. Verified against OwnTone **29.3**
 (JSON API `:3689`, websocket `:3688`).
+
+## Changes in 0.3.3 (since 0.3.2)
+
+One behavioural fix with its own build + review record and a Pixel 6
+device pass (issue #118, PR #117; evidence in the PR and
+`docs/SESSION-LOG.md`):
+
+- **The "cast" volume control is gone** — the system volume panel no
+  longer shows this app's cast-like device row with its inert slider
+  (the row that opened on any volume change, persisted while the app
+  was backgrounded, and did nothing when moved). Root cause: the pinned
+  audio_service calls `setPlaybackToRemote` for *any* remote playback
+  info, and the app published `fixed` remote volume info on every sync —
+  `fixed` only makes the slider inert, it never hides the row. The
+  media session now publishes **no** remote volume control at all and
+  stays local for its whole life. Volume is set from the in-app sliders
+  (Now Playing, Outputs) and by the volume keys in the foreground,
+  which step the server (R-06) exactly as before; backgrounded volume
+  keys perform the phone's normal volume function (R-06).
 
 ## Changes in 0.3.2 (since 0.3.1)
 

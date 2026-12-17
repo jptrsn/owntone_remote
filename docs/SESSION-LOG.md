@@ -4546,3 +4546,227 @@ restored after; session screenshots dev-04/05/06 in the host temp dir):**
   assertion, because the row container node's label is the explicit label
   **plus the merged child texts** (verified by dumping the semantics
   tree), so anchored `$` regexes cannot match it.
+
+## 2026-12-11 — v0.3.2 released (GitFlow release line, host session)
+
+**Did:** cut and published **v0.3.2+6** per AGENTS § Branching & CI
+(user-present explicit request):
+
+- Preflight: `origin/main` an ancestor of `develop` (v0.3.1 back-merge
+  `14b7ef1` present); keystore `android/owntone-release.keystore` matched
+  the public anchor (`4ec2d77…b66e` == `tools/keystore/checksum.sha256`;
+  release.sh re-verified in preflight); real release delta v0.3.1→develop
+  = **issue #108 (PR #109, squash `642ac50`) + issue #112 (PR #113,
+  squash `2a5138f`)** + docs records only — computed via the tree diff
+  `git diff v0.3.1..develop` (the `main..develop` log over-reports
+  because squash merges re-SHA the same contents; compare trees, not
+  logs).
+- `release/v0.3.2` from develop `2a5138f`; version trio **on the release
+  branch**: pubspec `0.3.2+6` (versionCode climb over the max ever
+  tagged, v0.3.1 `+5`), `kAppVersion` mirror (test-asserted),
+  `docs/RELEASE-NOTES.md` rewritten for 0.3.2 — gates line 737/737, the
+  two changes described with their PR citations, the stale
+  "disabled-but-visible" Outputs bullet and the Notification bullet
+  updated to the post-#112/post-#108 contract, and the device-gate
+  section gained the 0.3.2 delta record; signing unchanged since 0.1.1
+  → **no uninstall/reinstall warning** needed.
+- Local gates on `5a70c4a`: analyze 0 · format 132 files 0-changed ·
+  737/737 · debug APK. RC PR **#114 → main**: required `gates` passed on
+  BOTH runs (branch-push RC + PR) → squash-merged `be62fd7`.
+- `./release.sh` from synced main (confirmation fed non-interactively,
+  user present): gates re-ran, three per-ABI release APKs built (arm64
+  19M / v7a 17M / x86_64 21M), **all cert-checked against the release
+  key**, SHA256SUMS generated, tag `v0.3.2` pushed, GitHub release
+  published with the generated provenance header:
+  https://github.com/jptrsn/owntone_remote/releases/tag/v0.3.2
+  (**Latest** marker confirmed — not draft/prerelease). **Tag-push gates
+  cross-check GREEN** (run 48835500580 success — the published
+  artifact's toolchain claim holds). Obtainium guidance unchanged (repo +
+  ABI-filter toggle).
+- Post-release **back-merge `main` → develop as a TRUE MERGE** (PR #115,
+  merged `23b0240`, NOT squashed — the next release cut's preflight
+  depends on the ancestry; verified `merge-base --is-ancestor` OK, and
+  the merge's tree delta over develop == the version trio only).
+  Precedent: PRs #106/#101.
+
+**Device/server posture:** no devices touched for this release; zero
+server calls (gates exclude the live-tagged tests; `release.sh` does not
+touch the server). Release-binary policy: both deltas carry their own
+device records — #108's Pixel 6 host pass (disconnect-clear +
+reconnect-restore observed with record-count + logcat evidence; server
+`pause`, all outputs deselected, no playback ever triggered) and #112's
+Pixel 6 host pass (hidden-volume shape + immediate unguarded toggle
+observed; "no dialog while playing" + row-semantics rows WITHHELD on
+device with named substitute test proofs); the runtime surface outside
+both deltas is unchanged since dv-003/004 — same policy as
+0.2.0/0.3.0/0.3.1.
+
+## 2026-12-16 — cast volume control removed: the session publishes no remote volume control at all (host session)
+
+**User report:** the "cast" volume control from the initial release
+(pre-#84 `absolute` shape) still (a) opens when the app changes an output
+level, and (b) stays visible while the app is not in the foreground —
+with a slider that does nothing to the volume. Request: remove the cast
+volume control entirely.
+
+**Root cause (verified against the pinned audio_service 0.18.19 source):**
+#84's `fixed` type did not remove the platform's remote-device marking.
+`MirrorAudioHandler._publishPlaybackInfo` published
+`RemoteAndroidPlaybackInfo(volumeControlType: fixed)` on every sync, and
+the package's Android side calls
+`MediaSessionCompat.setPlaybackToRemote(volumeProvider)` for *any* remote
+playback info, `fixed` included — the REMOTE branch of
+`AudioService.setPlaybackInfo` is unconditional
+(`AudioService.java:573-596`). `setPlaybackToRemote` is exactly what makes
+SystemUI treat the session as a Cast-like remote device: the volume panel
+renders a device row with its own slider (opened by any volume-change
+event — e.g. this app stepping the server volume from the Outputs
+slider), and the row persists while backgrounded. `fixed` only made the
+slider inert, which is the reported "visible but does nothing" symptom.
+
+**Fix (host session, user-directed):**
+- `lib/src/audio/mirror_handler.dart`: the mirror now publishes **no**
+  `androidPlaybackInfo` at all — the session stays *local* for its whole
+  life, so the platform never marks it remote: no device row, no slider,
+  no rocker routing to the session in any app state. Removed
+  `sessionVolumeControlType`, `_publishPlaybackInfo` (and its `_sync`
+  call), and the `androidSetRemoteVolume` / `androidAdjustRemoteVolume`
+  overrides (with no volume provider the platform has no path to them;
+  the inherited no-op defaults are the safe behaviour — the #84-era
+  `androidAdjustRemoteVolume` override moved the server while
+  foregrounded and went with the provider). Top-of-file comment now
+  carries the full why (audio_service line refs included) so the
+  publication does not creep back.
+- The app-local foreground rocker path is untouched (R-06/D20/R-14):
+  `MainActivity.onKeyDown` → `owntone_remote/volume_keys` →
+  `handleVolumeKey` → `stepVolume`; backgrounded-inert rule unchanged.
+- `test/rocker_foreground_test.dart`: "session volume surface" group
+  rewritten to the new invariant — ZERO publishes across fresh launch /
+  wake / foregrounded / backgrounded (a probe subscribed before
+  `start()`), the stream stays un-seeded across a volume change, and the
+  remote-volume entry points are inert inherited no-ops in every app
+  state (re-adding a server-moving override reddens this); the old
+  second-layer override test (which pinned the override stepping the
+  server at 75→80 in the foreground) is gone with the surface; the
+  service-only-restart test now asserts the un-seeded stream.
+- Docs updated to the no-publication contract: `docs/REQUIREMENTS.md`
+  R-06 (mechanism + the dumpsys acceptance row), `docs/PLAN.md` D20,
+  `docs/ARCHITECTURE.md` volume bullet.
+
+**Gates (host, clean `develop` @ `f2a8f01`; committed as PR #117):**
+`flutter analyze` 0 issues · `dart format` 0 changed (123 files on the
+CI checkout — a local worktree count of 132 includes untracked review
+scratch under `build/`) · `flutter test --exclude-tags live` **735/735**
+(737 − 5 removed + 3 added) · `flutter build apk --debug` OK.
+
+**Device/server posture:** **Pixel 6 NOT CONNECTED** — the on-device
+verification row is BLOCKED-PENDING-HOST-VERIFICATION: (1) confirm the
+server `pause` first — at session start `GET /api/player` read
+**`state: play`** (the user's own listening session; left untouched, and
+must be confirmed before the pass); (2) install the debug APK (the
+installed 0.3.2 is release-key-signed, so one uninstall/reinstall is
+required — the app's stored server config is lost; mDNS auto-discovery
+should offer one-tap re-pairing); (3) launch → auto-connect, then
+`dumpsys media_session` must show this app's session as local playback
+with no volume provider (old build showed remote/fixed), and the volume
+panel (opened via the volume key with the app backgrounded / screen off)
+must render no device row / no slider — screencap as evidence, since
+uiautomator's a11y bridge is dead on the Pixel 6 (AGENTS note).
+Substitute proof already in hand: the zero-publication unit tests + the
+pinned audio_service source (the `setPlaybackToRemote` call is
+unconditional on the remote branch). Zero server calls this session
+beyond that one read-only `GET /api/player`; no playback triggered.
+
+
+## 2026-12-16 — PR #117 device verification pass on the Pixel 6 (host session)
+
+**Did:** ran the on-device verification pass the #117 build required
+(BLOCKED-PENDING-HOST-VERIFICATION in the morning entry). Device: Pixel 6
+(oriole, Android 17 / SDK 37, serial `25071FDF600953`). Build under test:
+debug 0.3.2 (code 6) of `fix/remove-cast-volume-control` @ `d09bef3`
+via `flutter run`. The server baseline was snapshotted before the pass:
+`pause, vol 34, item 224918 (Starlight — Muse, Black Holes and
+Revelations), progress 7315, shuffle on, only ESP-CAAC64 (AirPlay 1)
+selected @34`. Playback was authorized by the user for this window with
+speakers on; the window was ~6 s and ended with a full restore (below).
+
+**Results (all on the fixed build unless noted):**
+
+1. **Session state — pre vs post (the core check).** 0.3.1 release build:
+   `volumeType=REMOTE(volumeControlId=null), controlType=FIXED,
+   max=100, current=34`. Fixed build: `volumeType=LOCAL,
+   controlType=ABSOLUTE, max=0, current=0` — no volume provider, session
+   local for its whole life. (`adb shell dumpsys media_session`.)
+2. **Volume panel — cast row gone.** Before capture (17:09, 0.3.1): the
+   panel renders **two** columns — the Cast glyph row plus the
+   music-note slider. After capture (18:42, fixed build): **one** column
+   — music-note slider only. Third capture (19:09, fixed build, after a
+   volume-DOWN keypress with the app backgrounded): still one column.
+   Captures committed to `docs/pr-117-device/` (`before-cast-row.png`,
+   `after-no-cast-row.png` + README). Verified at full resolution +
+   pixel analysis; an independent vision sub-agent pass initially
+   contradicted this (claimed a cast row in the post-fix captures) and
+   was adjudicated **wrong** against direct inspection — it had
+   misread the panel's top bell button and bottom media button as a
+   second column.
+3. **Foreground rocker — intact.** With the app foregrounded, the volume
+   keys stepped the **server**: 34 → 39 (UP) → 34 (DOWN) → 39 (UP) →
+   34 (DOWN) — exact ±5 both directions, the R-06/D20/`MainActivity
+   .onKeyDown` path unchanged.
+4. **Backgrounded key routing — keys leave the session.** With the app
+   backgrounded (launcher foreground, display ON, verified by dump +
+   screencap before each press), `KEYCODE_VOLUME_DOWN` produced
+   `adjustSuggestedStreamVolume(sugg:USE_DEFAULT_STREAM_TYPE
+   dir:ADJUST_LOWER) from android/android uid:1000` in the audio policy
+   log — the platform's normal volume-key path, **not** the app's
+   session (pre-fix, the key hit the inert `fixed` provider).
+   **Measured nuance:** on this test device **all** audio streams are
+   pinned at their max index by device policy (15/15, 7/7, 25/25 in
+   `dumpsys audio`), so no ±1 index delta was observable — the system's
+   own `dumpsys audio set-stream-volume 3 20` clamps back to 25 even
+   with the app force-stopped (no session at all). The routing change is
+   verified at the event level; the visible delta would need a device
+   without the stream pinning.
+5. **Playback window (user-authorized).** App foreground, NP screen
+   verified by screencap before the tap (disc center pixel-measured at
+   (539, 1941) on the live frame): tap play → `state: play`, progress
+   7315 → 9775 (≈6 s of audio through ESP-CAAC64) → tap pause →
+   `state: pause`. The in-app play/pause button drives the server
+   correctly through the fixed session.
+6. **Restore + cleanup.** `PUT /api/player/seek?position_ms=7315` (204);
+   final server state: `vol 34, state pause, item 224918, shuffle on,
+   ESP-CAAC64 selected @34`; the API reports progress **7289** —
+   OwnTone's frame-aligned seek lands 26 ms below the requested 7315
+   (sub-frame); the track is paused so no further drift is possible.
+   Display settings restored (`screen_off_timeout` 600000 — the known
+   original; `stay_on_while_plugged_in` 0 — original was unknown, set to
+   the stock default and noted here). App force-stopped: process gone,
+   `Sessions Stack - have 0 sessions`.
+
+**Notes:** `flutter run`'s tool process died once mid-pass (adb
+"Lost connection to device" — USB-level); the app cold-started and
+reconnected on its own (config persisted), which is itself the reconnect
+behaviour R-01/R-02 describe. The pre-existing `MediaNotificationGuard`
+cancellation on background and the WS reconnect cycles in the console are
+normal, not regressions. The owntone_sync app (the Pixel 6's autonomous
+companion) remained idle on the server throughout — server state was
+re-verified before and after the playback window and showed no foreign
+mutation.
+
+**Deliverables:** PR #117 body updated (device section unblocked + the
+backgrounded-key behaviour-delta note corrected with the pinning
+nuance); full evidence posted as a PR comment
+(#issuecomment-7791826199); issue #118 `needs-host-tools` label dropped
+with a completion comment (#issuecomment-7791840295). Merge remains the
+user's call.
+
+**Post-pass note (track advanced):** after the pass was complete and
+the app force-stopped, the server was found playing a *different*
+track (item 224767, progress already 2 min, ~20:45) — the player had
+advanced after the pass window. User adjudication 2026-12-17: **not a
+fault** — the previous track finished and the queue advanced while
+this session did its post-work (~20 min). Paused per the user's
+"stop playback once testing is complete" instruction
+(`PUT /api/player/pause` → 204, `state: pause` verified) and left the
+queue as-is: this session's own mutation (the 6 s window on 224918) had
+already been fully restored before the pass ended.
