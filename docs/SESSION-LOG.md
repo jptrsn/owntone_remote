@@ -4677,3 +4677,100 @@ pinned audio_service source (the `setPlaybackToRemote` call is
 unconditional on the remote branch). Zero server calls this session
 beyond that one read-only `GET /api/player`; no playback triggered.
 
+
+## 2026-12-16 — PR #117 device verification pass on the Pixel 6 (host session)
+
+**Did:** ran the on-device verification pass the #117 build required
+(BLOCKED-PENDING-HOST-VERIFICATION in the morning entry). Device: Pixel 6
+(oriole, Android 17 / SDK 37, serial `25071FDF600953`). Build under test:
+debug 0.3.2 (code 6) of `fix/remove-cast-volume-control` @ `d09bef3`
+via `flutter run`. The server baseline was snapshotted before the pass:
+`pause, vol 34, item 224918 (Starlight — Muse, Black Holes and
+Revelations), progress 7315, shuffle on, only ESP-CAAC64 (AirPlay 1)
+selected @34`. Playback was authorized by the user for this window with
+speakers on; the window was ~6 s and ended with a full restore (below).
+
+**Results (all on the fixed build unless noted):**
+
+1. **Session state — pre vs post (the core check).** 0.3.1 release build:
+   `volumeType=REMOTE(volumeControlId=null), controlType=FIXED,
+   max=100, current=34`. Fixed build: `volumeType=LOCAL,
+   controlType=ABSOLUTE, max=0, current=0` — no volume provider, session
+   local for its whole life. (`adb shell dumpsys media_session`.)
+2. **Volume panel — cast row gone.** Before capture (17:09, 0.3.1): the
+   panel renders **two** columns — the Cast glyph row plus the
+   music-note slider. After capture (18:42, fixed build): **one** column
+   — music-note slider only. Third capture (19:09, fixed build, after a
+   volume-DOWN keypress with the app backgrounded): still one column.
+   Captures committed to `docs/pr-117-device/` (`before-cast-row.png`,
+   `after-no-cast-row.png` + README). Verified at full resolution +
+   pixel analysis; an independent vision sub-agent pass initially
+   contradicted this (claimed a cast row in the post-fix captures) and
+   was adjudicated **wrong** against direct inspection — it had
+   misread the panel's top bell button and bottom media button as a
+   second column.
+3. **Foreground rocker — intact.** With the app foregrounded, the volume
+   keys stepped the **server**: 34 → 39 (UP) → 34 (DOWN) → 39 (UP) →
+   34 (DOWN) — exact ±5 both directions, the R-06/D20/`MainActivity
+   .onKeyDown` path unchanged.
+4. **Backgrounded key routing — keys leave the session.** With the app
+   backgrounded (launcher foreground, display ON, verified by dump +
+   screencap before each press), `KEYCODE_VOLUME_DOWN` produced
+   `adjustSuggestedStreamVolume(sugg:USE_DEFAULT_STREAM_TYPE
+   dir:ADJUST_LOWER) from android/android uid:1000` in the audio policy
+   log — the platform's normal volume-key path, **not** the app's
+   session (pre-fix, the key hit the inert `fixed` provider).
+   **Measured nuance:** on this test device **all** audio streams are
+   pinned at their max index by device policy (15/15, 7/7, 25/25 in
+   `dumpsys audio`), so no ±1 index delta was observable — the system's
+   own `dumpsys audio set-stream-volume 3 20` clamps back to 25 even
+   with the app force-stopped (no session at all). The routing change is
+   verified at the event level; the visible delta would need a device
+   without the stream pinning.
+5. **Playback window (user-authorized).** App foreground, NP screen
+   verified by screencap before the tap (disc center pixel-measured at
+   (539, 1941) on the live frame): tap play → `state: play`, progress
+   7315 → 9775 (≈6 s of audio through ESP-CAAC64) → tap pause →
+   `state: pause`. The in-app play/pause button drives the server
+   correctly through the fixed session.
+6. **Restore + cleanup.** `PUT /api/player/seek?position_ms=7315` (204);
+   final server state: `vol 34, state pause, item 224918, shuffle on,
+   ESP-CAAC64 selected @34`; the API reports progress **7289** —
+   OwnTone's frame-aligned seek lands 26 ms below the requested 7315
+   (sub-frame); the track is paused so no further drift is possible.
+   Display settings restored (`screen_off_timeout` 600000 — the known
+   original; `stay_on_while_plugged_in` 0 — original was unknown, set to
+   the stock default and noted here). App force-stopped: process gone,
+   `Sessions Stack - have 0 sessions`.
+
+**Notes:** `flutter run`'s tool process died once mid-pass (adb
+"Lost connection to device" — USB-level); the app cold-started and
+reconnected on its own (config persisted), which is itself the reconnect
+behaviour R-01/R-02 describe. The pre-existing `MediaNotificationGuard`
+cancellation on background and the WS reconnect cycles in the console are
+normal, not regressions. The owntone_sync app (the Pixel 6's autonomous
+companion) remained idle on the server throughout — server state was
+re-verified before and after the playback window and showed no foreign
+mutation.
+
+**Deliverables:** PR #117 body updated (device section unblocked + the
+backgrounded-key behaviour-delta note corrected with the pinning
+nuance); full evidence posted as a PR comment
+(#issuecomment-7791826199); issue #118 `needs-host-tools` label dropped
+with a completion comment (#issuecomment-7791840295). Merge remains the
+user's call.
+
+**Post-pass incident (owntone_sync):** after the pass was complete and
+the app force-stopped (~20:45), the server was found **playing** a
+*different* track (item 224767, progress already 2 min) — started by
+the autonomous `owntone_sync` companion app on the Pixel 6, not by this
+session (my app was not running; the last verified state at pass end
+was the restored 224918 baseline). Paused per the user's
+"stop playback once testing is complete" instruction
+(`PUT /api/player/pause` → 204, `state: pause` verified). The current
+track was left at 224767 @ 162246 (paused): this session's own
+mutation (the 6 s window on 224918) had already been restored before
+owntone_sync moved the player, and making a different track current is
+a play-class action (no paused "set current item" endpoint) that
+requires user presence — flagged for the user to reset the queue to
+their taste if the owntone_sync choice is unwanted.
